@@ -39,9 +39,30 @@ export interface SaveCanvasPayload {
   settings?: object;
 }
 
+export interface CanvasPatch {
+  blocks: (CanvasBlockPayload & { id: string; create?: boolean; unset?: string[] })[];
+  removed: string[];
+  background?: object;
+  settings?: object;
+  coverPage?: object;
+  canvasWidth?: number;
+}
+
+export interface GuestResponse {
+  submissionId: string;
+  guestName: string;
+  message: string;
+  side: 'none' | 'both' | 'bride' | 'groom';
+  entries: { side: 'groom' | 'bride' | 'none'; attending: 'yes' | 'no' }[];
+}
+
 export const cardsApi = {
+  patchCanvas: async (id: string, patch: CanvasPatch) => {
+    await axiosClient.patch(`/cards/${id}/canvas`, patch, { timeout: 30000 });
+  },
+
   createCard: async (data: CreateCardDto) => {
-    const response = await axiosClient.post('/cards', data);
+    const response = await axiosClient.post('/cards', data, { params: { summary: 1 } });
     return response.data;
   },
 
@@ -66,6 +87,11 @@ export const cardsApi = {
     const response = await axiosClient.post(`/cards/${cardId}/thumbnail`, formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
     });
+    return response.data;
+  },
+
+  getCardSummary: async (id: string) => {
+    const response = await axiosClient.get(`/cards/${id}/summary`);
     return response.data;
   },
 
@@ -111,6 +137,10 @@ export const cardsApi = {
     return response.data;
   },
 
+  submitGuestResponse: async (cardId: string, data: GuestResponse) => {
+    await axiosClient.post(`/rsvps/public/${cardId}/response`, data, { timeout: 20000 });
+  },
+
   submitRsvp: async (cardId: string, data: { guestName: string; phone?: string; attending: 'yes' | 'no' | 'maybe'; numAttendees?: number; note?: string; side?: string; entries?: any[] }) => {
     const response = await axiosClient.post(`/rsvps/public/${cardId}`, data);
     return response.data;
@@ -122,14 +152,15 @@ export const cardsApi = {
   },
 
   getPublicCard: async (slug: string, password?: string) => {
-    const response = await axiosClient.get(`/cards/public/${slug}`, {
-      params: password ? { password } : undefined,
-    });
+    const path = `/cards/public/${encodeURIComponent(slug)}`;
+    const response = password
+      ? await axiosClient.post(path + '/open', { password })
+      : await axiosClient.get(path);
     return response.data;
   },
 
   duplicateCard: async (cardId: string) => {
-    const response = await axiosClient.post(`/cards/${cardId}/duplicate`);
+    const response = await axiosClient.post(`/cards/${cardId}/duplicate`, undefined, { params: { summary: 1 } });
     return response.data;
   },
 };

@@ -1,5 +1,5 @@
 // src/cards/dto/save-canvas.dto.ts
-// DTO đặc biệt cho endpoint "lưu canvas" — FE gọi mỗi 30s, gửi toàn bộ trạng thái hiện tại.
+// Legacy full-save endpoint. The editor sends partial changes via PATCH /:id/canvas.
 // Thiết kế theo pattern "upsert-by-id": gửi đủ blocks đang có,
 // backend sẽ sync: thêm mới, cập nhật, xóa block không còn trong danh sách.
 

@@ -1,3 +1,4 @@
+import { NumberField } from './NumberField';
 // ============================================================
 // RIGHT PANEL - Orchestrator (layout + routing only)
 // All property panels live in ./panels/:
@@ -6,7 +7,7 @@
 //   panels/RightPanelShared.tsx
 // ============================================================
 
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useDeferredValue, useEffect, useRef } from 'react';
 import '../styles/RightPanel.css';
 import 'animate.css';
 import '../styles/animations.css';
@@ -70,7 +71,9 @@ function EmptyState() {
 
 // ── Global Settings Panel ──────────────────────────────────────────
 function GlobalSettingsPanel() {
-  const { autoScroll, autoScrollSpeed, setAutoScroll, setAutoScrollSpeed, pushHistory } = useEditorStore();
+  const { setAutoScroll, setAutoScrollSpeed, pushHistory } = useEditorStore.getState();
+  const autoScroll = useEditorStore(state => state.autoScroll);
+  const autoScrollSpeed = useEditorStore(state => state.autoScrollSpeed);
 
   return (
     <div style={{ padding: '24px 20px', borderTop: '1px solid var(--ed-border)' }}>
@@ -108,7 +111,14 @@ function GlobalSettingsPanel() {
 
 // ── ArrangeSection Component ───────────────────────────────────────
 export function ArrangeSection({ element }: { element: CanvasElement }) {
-  const [lockAspectRatio, setLockAspectRatio] = useState(false);
+  const [keepRatio, setKeepRatio] = useState(false);
+  const lockAspectRatio = element.imageProps ? !!element.imageProps.lockAspectRatio : keepRatio;
+  const toggleRatio = () => {
+    if (element.imageProps) {
+      useEditorStore.getState().updateImageProp(element.id, 'lockAspectRatio', !lockAspectRatio);
+      useEditorStore.getState().pushHistory();
+    } else setKeepRatio(!lockAspectRatio);
+  };
   const [activeTab, setActiveTab] = useState<'arrange' | 'layers'>('arrange');
   const {
     pushHistory,
@@ -121,8 +131,8 @@ export function ArrangeSection({ element }: { element: CanvasElement }) {
     sendElementToBack,
     alignElementToPage,
     selectElement,
-    elements
-  } = useEditorStore();
+  } = useEditorStore.getState();
+  const elements = useEditorStore(state => activeTab === 'layers' ? state.elements : null);
 
   const id = element.id;
   const elementWidth = element.width;
@@ -130,11 +140,11 @@ export function ArrangeSection({ element }: { element: CanvasElement }) {
   const elementX = element.x;
   const elementY = element.y;
   const rotation = element.rotation ?? 0;
-  const aspectRatio = elementHeight !== 0 ? elementWidth / elementHeight : 1;
+  const aspectRatio = elementWidth > 0 && elementHeight > 0 ? elementWidth / elementHeight : 1;
 
   const handleWidthChange = (w: number) => {
     if (lockAspectRatio) {
-      updateElementSize(id, w, Math.round(w / aspectRatio));
+      updateElementSize(id, w, Math.max(1, Math.round(w / aspectRatio)));
     } else {
       updateElementSize(id, w, elementHeight);
     }
@@ -142,14 +152,14 @@ export function ArrangeSection({ element }: { element: CanvasElement }) {
 
   const handleHeightChange = (h: number) => {
     if (lockAspectRatio) {
-      updateElementSize(id, Math.round(h * aspectRatio), h);
+      updateElementSize(id, Math.max(1, Math.round(h * aspectRatio)), h);
     } else {
       updateElementSize(id, elementWidth, h);
     }
   };
 
   const allElementsSorted = useMemo(() => {
-    return [...elements].sort((a, b) => b.zIndex - a.zIndex);
+    return [...(elements ?? [])].sort((a, b) => b.zIndex - a.zIndex);
   }, [elements]);
 
   return (
@@ -224,6 +234,11 @@ export function ArrangeSection({ element }: { element: CanvasElement }) {
             </button>
           </div>
 
+          {element.isLocked && (
+            <button className="text-sm rounded-lg p-2 bg-rose-50 text-rose-800"
+              onClick={() => useEditorStore.getState().togglePositionLock(id)}>Mở khóa vị trí để căn chỉnh</button>
+          )}
+          <fieldset disabled={!!element.isLocked} className="flex flex-col gap-4 min-w-0 disabled:opacity-50">
           <div>
             <div style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--ed-text-muted)', marginBottom: '8px', letterSpacing: '0.5px' }}>
               Căn chỉnh trang
@@ -276,7 +291,7 @@ export function ArrangeSection({ element }: { element: CanvasElement }) {
               <span className="text-xs text-zinc-500 font-medium">Khóa tỉ lệ</span>
               <button
                 className={`rp-lock-btn ${lockAspectRatio ? 'active' : ''}`}
-                onClick={() => setLockAspectRatio(!lockAspectRatio)}
+                onClick={toggleRatio} aria-pressed={lockAspectRatio} disabled={element.isLocked}
                 title={lockAspectRatio ? 'Mở khóa tỉ lệ' : 'Khóa tỉ lệ'}
                 style={{
                   padding: '4px 8px',
@@ -293,43 +308,23 @@ export function ArrangeSection({ element }: { element: CanvasElement }) {
             <div className="rp-grid-2">
               <div className="rp-grid-input-wrap">
                 <span className="rp-grid-input-label">W</span>
-                <input
-                  type="number" className="rp-grid-input"
-                  value={Math.round(elementWidth)}
-                  onChange={(e) => handleWidthChange(Number(e.target.value))}
-                  onBlur={pushHistory}
-                />
+                <NumberField key={id} label="Chiều rộng" className="rp-grid-input" value={elementWidth}
+                  disabled={!!element.isLocked} min={1} onCommit={value => { handleWidthChange(value); pushHistory(); }} />
               </div>
               <div className="rp-grid-input-wrap">
                 <span className="rp-grid-input-label">H</span>
-                <input
-                  type="number" className="rp-grid-input"
-                  value={Math.round(elementHeight)}
-                  onChange={(e) => handleHeightChange(Number(e.target.value))}
-                  onBlur={pushHistory}
-                />
+                <NumberField key={id} label="Chiều cao" className="rp-grid-input" value={elementHeight}
+                  disabled={!!element.isLocked} min={1} onCommit={value => { handleHeightChange(value); pushHistory(); }} />
               </div>
               <div className="rp-grid-input-wrap">
                 <span className="rp-grid-input-label">X</span>
-                <input
-                  type="number" className="rp-grid-input"
-                  value={Math.round(elementX)}
-                  onChange={(e) => {
-                    updateElementPosition(id, Number(e.target.value), elementY);
-                  }}
-                  onBlur={pushHistory}
-                />
+                <NumberField key={id} label="Tọa độ X" className="rp-grid-input" value={elementX}
+                  disabled={!!element.isLocked} onCommit={value => { updateElementPosition(id, value, elementY); pushHistory(); }} />
               </div>
               <div className="rp-grid-input-wrap">
                 <span className="rp-grid-input-label">Y</span>
-                <input
-                  type="number" className="rp-grid-input"
-                  value={Math.round(elementY)}
-                  onChange={(e) => {
-                    updateElementPosition(id, elementX, Number(e.target.value));
-                  }}
-                  onBlur={pushHistory}
-                />
+                <NumberField key={id} label="Tọa độ Y" className="rp-grid-input" value={elementY}
+                  disabled={!!element.isLocked} onCommit={value => { updateElementPosition(id, elementX, value); pushHistory(); }} />
               </div>
             </div>
             <Slider
@@ -341,6 +336,7 @@ export function ArrangeSection({ element }: { element: CanvasElement }) {
               displayVal={`${Math.round(rotation)}°`}
             />
           </div>
+          </fieldset>
         </div>
       ) : (
         <div className="flex flex-col gap-2 max-h-60 overflow-y-auto pr-1">
@@ -378,9 +374,32 @@ export function ArrangeSection({ element }: { element: CanvasElement }) {
   );
 }
 
+// Long inspectors can place alignment controls well below the visible panel.
+// Mount once on approach and retain the controls while scrolling within the panel.
+function ArrangeWhenVisible({ element }: { element: CanvasElement }) {
+  const anchor = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    if (!anchor.current || visible) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) setVisible(true);
+    }, { rootMargin: '60px' });
+    observer.observe(anchor.current);
+    return () => observer.disconnect();
+  }, [visible]);
+  return visible ? <ArrangeSection element={element} /> : <div ref={anchor} style={{ minHeight: 48 }} />;
+}
+
 // ── Main Right Panel ───────────────────────────────────────
 export function RightPanel({ onCollapse }: { onCollapse?: () => void }) {
-  const { currentPage, activeRightTab, setActiveRightTab, selectedElement, activeTool } = useEditorStore();
+  const { setActiveRightTab } = useEditorStore.getState();
+  const currentPage = useEditorStore(state => state.currentPage);
+  const activeRightTab = useEditorStore(state => state.activeRightTab);
+  const selectedElement = useEditorStore(state => state.selectedElement);
+  const activeTool = useEditorStore(state => state.activeTool);
+
+  // Paint the canvas selection first. Mount new inspectors at lower priority.
+  const inspectorType = useDeferredValue(selectedElement?.type);
 
   const renderSettingsContent = () => {
     if (currentPage === 'cover') {
@@ -391,7 +410,7 @@ export function RightPanel({ onCollapse }: { onCollapse?: () => void }) {
     if (selectedElement?.type === 'text' && selectedElement.textProps) {
       return (
         <>
-          <div className="right-panel-hint">Nhấp vào văn bản để chỉnh sửa nội dung</div>
+          <div className="right-panel-hint">Nhấp đúp để sửa chữ. Dùng phím mũi tên để di chuyển, giữ Shift để di chuyển 10 px.</div>
           <TextRightPanel id={selectedElement.id} props={selectedElement.textProps} />
         </>
       );
@@ -503,10 +522,10 @@ export function RightPanel({ onCollapse }: { onCollapse?: () => void }) {
       </div>
       {/* Content */}
       <div className="right-panel-content">
-        {activeRightTab === 'settings' ? (
+        {selectedElement && inspectorType !== selectedElement.type ? null : activeRightTab === 'settings' ? (
           <>
             {renderSettingsContent()}
-            {currentPage === 'main' && selectedElement && <ArrangeSection element={selectedElement} />}
+            {currentPage === 'main' && selectedElement && <ArrangeWhenVisible element={selectedElement} />}
           </>
         ) : selectedElement && currentPage === 'main' ? (
           <EffectsRightPanel elementId={selectedElement.id} />

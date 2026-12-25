@@ -1,3 +1,7 @@
+import { toast } from 'sonner';
+import { cardsApi } from '../../../api/cardsApi';
+import { EditorDialog } from './EditorDialog';
+import { useShallow } from 'zustand/react/shallow';
 import React, { useEffect, useState } from 'react';
 import { useEditorStore } from '../store/editorStore';
 import { CardRenderer } from './CardRenderer';
@@ -9,7 +13,33 @@ interface PreviewModalProps {
 }
 
 export function PreviewModal({ isOpen, onClose }: PreviewModalProps) {
-  const { elements, canvasBackground, canvasWidth, canvasHeight, cardId, autoScroll, autoScrollSpeed } = useEditorStore();
+  const { elements, canvasBackground, canvasWidth, canvasHeight, cardId, autoScroll, autoScrollSpeed } =
+    useEditorStore(useShallow(state => ({
+      elements: state.elements, canvasBackground: state.canvasBackground, canvasWidth: state.canvasWidth,
+      canvasHeight: state.canvasHeight, cardId: state.cardId,
+      autoScroll: state.autoScroll, autoScrollSpeed: state.autoScrollSpeed,
+    })));
+  const [shareUrl, setShareUrl] = useState('');
+  const resumeTimer = React.useRef<number | undefined>(undefined);
+  const pauseScroll = () => {
+    window.clearTimeout(resumeTimer.current);
+    setIsHovered(true);
+  };
+  const resumeScroll = () => {
+    window.clearTimeout(resumeTimer.current);
+    resumeTimer.current = window.setTimeout(() => setIsHovered(false), 2000);
+  };
+  useEffect(() => () => window.clearTimeout(resumeTimer.current), []);
+  useEffect(() => {
+    if (!cardId || !isOpen) return;
+    let active = true;
+    cardsApi.getCardSummary(cardId).then(card => {
+      if (active && card.status === 'published' && card.isPublic && card.slug) {
+        setShareUrl(window.location.origin + '/share/' + card.slug);
+      }
+    }).catch(() => { /* Preview remains usable offline. */ });
+    return () => { active = false; };
+  }, [cardId, isOpen]);
   const [windowSize, setWindowSize] = useState({ w: window.innerWidth, h: window.innerHeight });
   const [containerWidth, setContainerWidth] = useState(0);
   const [isHovered, setIsHovered] = useState(false);
@@ -27,7 +57,7 @@ export function PreviewModal({ isOpen, onClose }: PreviewModalProps) {
   useEffect(() => {
     if (!containerRef.current) return;
     const observer = new ResizeObserver((entries) => {
-      for (let entry of entries) {
+      for (const entry of entries) {
         setContainerWidth(entry.contentRect.width);
       }
     });
@@ -51,14 +81,6 @@ export function PreviewModal({ isOpen, onClose }: PreviewModalProps) {
       document.body.style.overflow = 'unset';
     };
   }, [isOpen]);
-  useEffect(() => {
-    const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    if (isOpen) window.addEventListener('keydown', handleEsc);
-    return () => window.removeEventListener('keydown', handleEsc);
-  }, [isOpen, onClose]);
-
   // Auto-scroll logic (Super Smooth Implementation)
   useEffect(() => {
     if (!autoScroll || !containerRef.current || !isOpen || isHovered || showCover) {
@@ -113,11 +135,11 @@ export function PreviewModal({ isOpen, onClose }: PreviewModalProps) {
     return () => {
       clearTimeout(timeoutId);
       cancelAnimationFrame(animationFrameId);
-      if (innerContainerRef.current) {
-        innerContainerRef.current.style.transform = `translateY(0px)`;
+      if (innerContainer) {
+        innerContainer.style.transform = `translateY(0px)`;
       }
     };
-  }, [isOpen, autoScroll, autoScrollSpeed, isHovered]);
+  }, [isOpen, autoScroll, autoScrollSpeed, isHovered, showCover, windowSize.w]);
 
   if (!isOpen) return null;
 
@@ -129,7 +151,7 @@ export function PreviewModal({ isOpen, onClose }: PreviewModalProps) {
 
   // Calculate dynamic scale based on the actual measured container width (fixes scrollbar clipping)
   const actualContainerWidth = containerWidth || (isMobile ? windowSize.w - 32 : PHONE_INNER_W);
-  const safeCanvasWidth = 500;
+  const safeCanvasWidth = canvasWidth;
   const scale = actualContainerWidth / safeCanvasWidth;
 
   // Scale down the phone mockup if the user's screen is too small
@@ -137,14 +159,17 @@ export function PreviewModal({ isOpen, onClose }: PreviewModalProps) {
   const phoneFrameW = PHONE_INNER_W + 24;
   const phoneScale = isMobile ? 1 : Math.min(1, (windowSize.h - 100) / phoneFrameH, (windowSize.w - 40) / phoneFrameW);
 
-  const handleCopyLink = () => {
-    const link = `${window.location.origin}/view/${cardId || 'preview'}`;
-    navigator.clipboard.writeText(link);
-    alert('Đã copy link mời!');
+  const handleCopyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      toast.success('Đã sao chép liên kết mời');
+    } catch {
+      toast.error('Trình duyệt chưa cho phép sao chép liên kết.');
+    }
   };
 
   return (
-    <div
+    <EditorDialog label="Xem trước thiệp" onClose={onClose}
       style={{
         position: 'fixed',
         inset: 0,
@@ -156,7 +181,6 @@ export function PreviewModal({ isOpen, onClose }: PreviewModalProps) {
         justifyContent: 'center',
         flexDirection: 'column',
       }}
-      onClick={onClose}
     >
       <style>{`
         .preview-scroll-container::-webkit-scrollbar {
@@ -189,10 +213,7 @@ export function PreviewModal({ isOpen, onClose }: PreviewModalProps) {
             className="preview-scroll-container"
             onMouseEnter={() => setIsHovered(true)}
             onMouseLeave={() => setIsHovered(false)}
-            onTouchStart={() => setIsHovered(true)}
-            onTouchEnd={() => {
-              setTimeout(() => setIsHovered(false), 2000); // Resume 2s after touch ends
-            }}
+            onTouchStart={pauseScroll} onTouchEnd={resumeScroll} onTouchCancel={resumeScroll}
             style={{
               width: windowSize.w - 32,
               height: windowSize.h - 80,
@@ -251,7 +272,8 @@ export function PreviewModal({ isOpen, onClose }: PreviewModalProps) {
               position: 'relative',
               boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.5)',
               transform: `scale(${phoneScale})`,
-              transformOrigin: 'center center',
+              transformOrigin: 'top center',
+              marginBottom: phoneFrameH * (phoneScale - 1),
             }}
           >
             {/* Notch */}
@@ -276,10 +298,7 @@ export function PreviewModal({ isOpen, onClose }: PreviewModalProps) {
               className="preview-scroll-container"
               onMouseEnter={() => setIsHovered(true)}
               onMouseLeave={() => setIsHovered(false)}
-              onTouchStart={() => setIsHovered(true)}
-              onTouchEnd={() => {
-                setTimeout(() => setIsHovered(false), 2000);
-              }}
+              onTouchStart={pauseScroll} onTouchEnd={resumeScroll} onTouchCancel={resumeScroll}
               style={{
                 width: PHONE_INNER_W,
                 height: PHONE_INNER_H,
@@ -346,7 +365,7 @@ export function PreviewModal({ isOpen, onClose }: PreviewModalProps) {
 
         {/* Action Buttons */}
         <div style={{ marginTop: 24, display: 'flex', gap: 16 }}>
-          <button
+          {shareUrl && <button
             onClick={handleCopyLink}
             style={{
               backgroundColor: '#f43f5e',
@@ -360,8 +379,8 @@ export function PreviewModal({ isOpen, onClose }: PreviewModalProps) {
               boxShadow: '0 4px 6px -1px rgba(244, 63, 94, 0.3)',
             }}
           >
-            Copy link mời
-          </button>
+            Sao chép liên kết mời
+          </button>}
           <button
             onClick={onClose}
             style={{
@@ -379,6 +398,6 @@ export function PreviewModal({ isOpen, onClose }: PreviewModalProps) {
           </button>
         </div>
       </div>
-    </div>
+    </EditorDialog>
   );
 }

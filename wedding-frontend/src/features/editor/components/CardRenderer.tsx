@@ -1,3 +1,4 @@
+import { CanvasImageBackground } from './CanvasImageBackground';
 import React, { useMemo, useEffect, useRef } from 'react';
 import type { CanvasElement, BackgroundProperties } from '../types/editor.types';
 import { DEFAULT_ANIMATION_PROPS } from '../store/editorStore';
@@ -116,7 +117,7 @@ function RenderedElement({ element }: { element: CanvasElement }) {
         style={{ width: '100%', height: '100%', opacity: (ap?.entryEnabled && ap.entryEffect !== 'none' && !hasTriggered) ? 0 : ((element as any)[`${element.type}Props`]?.opacity ?? 1) }}
       >
         <div className={loopClass} style={innerStyle}>
-          {element.type === 'text' && <TextEditorElement element={element} zoom={100} />}
+          {element.type === 'text' && <TextEditorElement readOnly element={element} zoom={100} />}
           {element.type === 'image' && <ImageEditorElement element={element} zoom={100} />}
           {element.type === 'shape' && <ShapeEditorElement element={element} zoom={100} />}
           {element.type === 'countdown' && <CountdownEditorElement element={element} zoom={100} />}
@@ -146,23 +147,11 @@ export function CardRenderer({ elements, background, canvasWidth }: CardRenderer
         overflow: 'hidden',
         background: background.type === 'solid' ? background.color :
                     background.type === 'gradient' ? `linear-gradient(${background.gradientAngle}deg, ${background.gradientFrom}, ${background.gradientTo})` :
-                    background.type === 'image' ? `url(${background.imageSrc})` : '#ffffff',
-        backgroundSize: 'cover',
-        backgroundPosition: 'center',
+                    '#ffffff',
       }}
     >
-      {background.type === 'image' && background.imageOpacity !== undefined && (
-        <div
-          style={{
-            position: 'absolute',
-            inset: 0,
-            backgroundColor: 'black',
-            opacity: 1 - background.imageOpacity,
-            pointerEvents: 'none',
-          }}
-        />
-      )}
-      
+      <CanvasImageBackground background={background} />
+
       {sortedElements.map(element => {
         if (!(element as any).isVisible && (element as any).isVisible !== undefined) return null;
         return <RenderedElement key={element.id} element={element} />;

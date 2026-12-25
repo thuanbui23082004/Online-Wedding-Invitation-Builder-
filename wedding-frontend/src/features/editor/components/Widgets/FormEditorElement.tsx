@@ -130,6 +130,12 @@ export function FormEditorElement({ element, zoom }: FormEditorElementProps) {
             </div>
           )}
 
+          {!props.showGuestType && props.showAttendance && (
+            <div className="flex gap-4">
+              <label><input type="radio" disabled /> Sẽ tham dự</label>
+              <label><input type="radio" disabled /> Không thể đến</label>
+            </div>
+          )}
           <div className="flex flex-col gap-1.5">
             <textarea
               placeholder="Lời chúc của bạn *"

@@ -14,12 +14,57 @@
 .canvas-workspace {
   flex: 1;
   display: flex;
-  align-items: center;
-  justify-content: center;
+  align-items: flex-start;
   overflow: auto;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
   position: relative;
-  padding: 32px;
+  padding: 48px 32px 96px;
 }
+
+.canvas-scale-wrapper {
+  flex: none;
+  position: relative;
+  margin: 0 auto;
+}
+
+.canvas-stage {
+  position: relative;
+  overflow: clip;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.12);
+}
+
+.canvas-stage > .canvas-frame {
+  transform-origin: top left;
+}
+
+.canvas-selection {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+}
+
+.canvas-selection-box {
+  position: absolute;
+  outline: 1px solid var(--ed-accent);
+}
+
+.canvas-stage:has(.canvas-moving) + .canvas-selection {
+  visibility: hidden;
+}
+
+.canvas-moving {
+  z-index: 2147483647 !important;
+}
+
+/* Do not let selection decoration steal text selection or scroll gestures. */
+.canvas-element:has(textarea), .canvas-element[data-locked="true"] {
+  touch-action: manipulation;
+}
+
+.canvas-element[data-locked="true"] { cursor: pointer; }
+.canvas-text-el textarea { user-select: text; }
 
 /* ── Canvas Controls (top-left) ──────────────────────────── */
 .canvas-controls-top {
@@ -55,8 +100,8 @@
 }
 
 .canvas-ctrl-btn svg {
-  width: 13px;
-  height: 13px;
+  width: 16px;
+  height: 16px;
 }
 
 .canvas-ctrl-btn.active {
@@ -215,13 +260,13 @@
 /* ── Canvas Bottom Resize Handle ─────────────────────────── */
 .canvas-bottom-resize-area {
   position: absolute;
-  bottom: 0;
   left: 0;
-  right: 0;
-  height: 16px;
-  transform: translateY(50%);
+  width: 100%;
+  height: 24px;
+  transform: translateY(-25%);
+  touch-action: none;
   cursor: ns-resize;
-  z-index: 50;
+  z-index: 3;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -241,7 +286,8 @@
 
 /* ── Canvas Height Pill UI ───────────────────────────────── */
 .canvas-height-pill {
-  margin-top: 16px;
+  width: fit-content;
+  margin: 20px auto 0;
   display: flex;
   align-items: center;
   background: #ffffff;
@@ -341,9 +387,7 @@
 /* ── Selection Controls (above element) ─────────────────── */
 .canvas-el-controls {
   position: absolute;
-  top: -32px;
-  left: 50%;
-  transform: translateX(-50%);
+  pointer-events: auto;
   display: flex;
   gap: 4px;
   background: var(--ed-bg-panel);
@@ -356,8 +400,9 @@
 }
 
 .canvas-el-ctrl-btn {
-  width: 24px;
-  height: 24px;
+  flex: 1;
+  min-width: 0;
+  height: 36px;
   border-radius: var(--ed-radius-sm);
   display: flex;
   align-items: center;
@@ -383,7 +428,15 @@
 }
 
 /* ── Resize handles ──────────────────────────────────────── */
+.canvas-handle::after {
+  content: '';
+  position: absolute;
+  inset: -11px;
+}
+
 .canvas-handle {
+  pointer-events: auto;
+  touch-action: none;
   position: absolute;
   width: 8px;
   height: 8px;
@@ -447,7 +500,7 @@
 
 /* ── Rotate handle ───────────────────────────────────────── */
 .canvas-handle.rotate {
-  bottom: -22px;
+  bottom: -34px;
   left: 50%;
   transform: translateX(-50%);
   background: var(--ed-accent);
@@ -461,11 +514,11 @@
 .canvas-handle.rotate::before {
   content: '';
   position: absolute;
-  top: -8px;
+  top: -24px;
   left: 50%;
   transform: translateX(-50%);
   width: 1px;
-  height: 8px;
+  height: 24px;
   background: var(--ed-accent);
 }
 
@@ -492,3 +545,27 @@
   font-size: 12px;
   opacity: 0.6;
 }
+.canvas-zoom-btn:disabled, .canvas-height-pill-btn:disabled {
+  opacity: .45;
+  cursor: default;
+}
+.canvas-el-ctrl-btn:focus-visible, .canvas-zoom-btn:focus-visible, .canvas-height-pill-btn:focus-visible {
+  outline: 2px solid var(--ed-accent);
+  outline-offset: 1px;
+}
+
+@media (max-width: 768px) {
+  .canvas-workspace { padding: 52px 16px 112px; }
+  /* Swipe over an unselected object to scroll, tap to select, then drag to place. */
+  .canvas-element:not(.selected) { touch-action: manipulation; }
+  .canvas-zoom-controls { right: 8px; bottom: 8px; flex-direction: row; align-items: center; }
+  .canvas-zoom-btn, .canvas-height-pill-btn { width: 40px; height: 40px; }
+  .canvas-el-ctrl-btn { height: 40px; }
+  .canvas-height-pill-input { font-size: 16px; }
+}
+
+@media (min-width: 769px) {
+  .canvas-ctrl-btn.cover-edit-mobile { display: none; }
+}
+
+.canvas-zoom-btn svg, .canvas-height-pill-btn svg { width: 18px; height: 18px; }

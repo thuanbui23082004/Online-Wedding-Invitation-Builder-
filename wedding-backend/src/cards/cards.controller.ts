@@ -1,3 +1,5 @@
+import { shareHtml } from './share-html';
+import { CanvasPatchDto, canvasPipe } from '../canvas-patch';
 // src/cards/cards.controller.ts
 import {
   Body,
@@ -17,12 +19,7 @@ import {
   Header,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import {
-  ApiTags,
-  ApiBearerAuth,
-  ApiOperation,
-  ApiQuery,
-} from '@nestjs/swagger';
+import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { Request } from 'express';
 
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -46,7 +43,7 @@ interface AuthRequest extends Request {
 @ApiTags('Cards')
 @Controller('cards')
 export class CardsController {
-  constructor(private readonly cardsService: CardsService) { }
+  constructor(private readonly cardsService: CardsService) {}
 
   // ==========================================================================
   // ROUTE PUBLIC — không cần JwtAuthGuard
@@ -64,39 +61,19 @@ export class CardsController {
     return this.cardsService.getPublicCardBySlug(slug, query.password);
   }
 
+  @Post('public/:slug/open')
+  @ApiOperation({ summary: 'Xem thiệp bằng mật khẩu' })
+  openCard(@Param('slug') slug: string, @Body() body: PublicCardQueryDto) {
+    return this.cardsService.getPublicCardBySlug(slug, body.password);
+  }
+
   @Get('public/og/:slug')
   @Header('Content-Type', 'text/html; charset=utf-8')
   @ApiOperation({
     summary: 'Tạo thẻ meta OpenGraph HTML cho bot Facebook/Zalo',
   })
   async getPublicOg(@Param('slug') slug: string) {
-    const card = await this.cardsService.getPublicCardBySlug(slug);
-    const title = card.title || 'Thiệp Cưới';
-    const settings = card.settings as Record<string, any> || {};
-    const desc = settings?.description || 'Trân trọng kính mời quý khách đến dự tiệc cưới của chúng tôi.';
-    const img = card.thumbnailUrl || 'https://via.placeholder.com/600x315?text=Wedding+Invitation';
-    const frontendUrl = (process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/$/, '');
-    const html = `
-<!DOCTYPE html>
-<html lang="vi">
-<head>
-  <meta charset="UTF-8">
-  <meta property="og:title" content="${title}" />
-  <meta property="og:description" content="${desc}" />
-  <meta property="og:image" content="${img}" />
-  <meta property="og:image:width" content="1200" />
-  <meta property="og:image:height" content="630" />
-  <meta property="og:type" content="website" />
-  <meta property="og:url" content="${frontendUrl}/share/${slug}" />
-  <meta name="twitter:card" content="summary_large_image">
-  <title>${title}</title>
-</head>
-<body>
-  <script>window.location.href = "${frontendUrl}/view/${slug}";</script>
-</body>
-</html>
-    `;
-    return html;
+    return shareHtml(slug, await this.cardsService.getShareMetadata(slug));
   }
 
   // ==========================================================================
@@ -107,8 +84,12 @@ export class CardsController {
   @ApiBearerAuth()
   @Post()
   @ApiOperation({ summary: 'Tạo thiệp mới (từ template hoặc trắng)' })
-  createCard(@Body() dto: CreateCardDto, @Req() req: AuthRequest) {
-    return this.cardsService.createCard(dto, req.user.id);
+  createCard(
+    @Body() dto: CreateCardDto,
+    @Req() req: AuthRequest,
+    @Query('summary') summary?: string,
+  ) {
+    return this.cardsService.createCard(dto, req.user.id, summary === '1');
   }
 
   @UseGuards(JwtAuthGuard)
@@ -142,9 +123,19 @@ export class CardsController {
 
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
+  @Get(':id/summary')
+  getSummary(@Param('id', ParseUUIDPipe) id: string, @Req() req: AuthRequest) {
+    return this.cardsService.getCardSummary(id, req.user.id);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
   @Get(':id/stats')
   @ApiOperation({ summary: 'Lấy thống kê của thiệp (view, wish, rsvp...)' })
-  getCardStats(@Param('id', ParseUUIDPipe) id: string, @Req() req: AuthRequest) {
+  getCardStats(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: AuthRequest,
+  ) {
     return this.cardsService.getCardStats(id, req.user.id);
   }
 
@@ -179,20 +170,37 @@ export class CardsController {
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
   @Post(':id/duplicate')
-  @ApiOperation({ summary: 'Nhân bản thiệp (clone toàn bộ card + blocks thành thiệp mới)' })
-  duplicateCard(@Param('id', ParseUUIDPipe) id: string, @Req() req: AuthRequest) {
-    return this.cardsService.duplicateCard(id, req.user.id);
+  @ApiOperation({
+    summary: 'Nhân bản thiệp (clone toàn bộ card + blocks thành thiệp mới)',
+  })
+  duplicateCard(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: AuthRequest,
+    @Query('summary') summary?: string,
+  ) {
+    return this.cardsService.duplicateCard(id, req.user.id, summary === '1');
   }
 
   // ==========================================================================
-  // CANVAS AUTO-SAVE — FE gọi mỗi 30 giây
+  // CANVAS — PATCH lưu thay đổi, POST lưu toàn bộ
   // ==========================================================================
+
+  @Patch(':id/canvas')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  patchCanvas(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(canvasPipe) dto: CanvasPatchDto,
+    @Req() req: AuthRequest,
+  ) {
+    return this.cardsService.patchCanvas(id, req.user.id, dto);
+  }
 
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
   @Post(':id/save')
   @ApiOperation({
-    summary: 'Lưu toàn bộ canvas (auto-save 30s). Sync blocks: add/update/delete.',
+    summary: 'Lưu toàn bộ canvas. Sync blocks: add/update/delete.',
   })
   saveCanvas(
     @Param('id', ParseUUIDPipe) id: string,

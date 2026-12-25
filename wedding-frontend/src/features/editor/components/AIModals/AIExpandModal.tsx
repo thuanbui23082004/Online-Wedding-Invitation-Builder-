@@ -7,7 +7,7 @@ import { Expand, X, Sparkles } from 'lucide-react';
 import '../../styles/AIModals.css';
 
 export function AIExpandModal() {
-  const { aiModalState, setAiModalState, elements, updateImageProp, pushHistory } = useEditorStore();
+  const { aiModalState, setAiModalState, elements, applyAIImage } = useEditorStore();
   const [isProcessing, setIsProcessing] = useState(false);
   const [resultImg, setResultImg] = useState<string | null>(null);
   const [scale, setScale] = useState(1);
@@ -127,12 +127,14 @@ export function AIExpandModal() {
     }
   };
 
-  const handleApply = () => {
-    if (resultImg) {
-      updateImageProp(element.id, 'src', resultImg);
-      pushHistory();
+  const handleApply = async () => {
+    if (!resultImg || isProcessing) return;
+    setIsProcessing(true);
+    try {
+      await applyAIImage(resultImg);
+    } finally {
+      setIsProcessing(false);
     }
-    handleClose();
   };
 
   const handleReset = () => {

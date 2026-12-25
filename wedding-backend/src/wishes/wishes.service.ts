@@ -1,3 +1,4 @@
+import { requirePublicCard } from '../cards/public-card';
 // src/wishes/wishes.service.ts
 import {
   ForbiddenException,
@@ -8,7 +9,7 @@ import { PrismaService } from '../prisma/prisma.service';
 
 @Injectable()
 export class WishesService {
-  constructor(private readonly prisma: PrismaService) { }
+  constructor(private readonly prisma: PrismaService) {}
 
   // =========================================================================
   // PRIVATE HELPERS
@@ -17,7 +18,7 @@ export class WishesService {
   private async verifyWishOwner(wishId: string, userId: string) {
     const wish = await this.prisma.wish.findUnique({
       where: { id: wishId },
-      include: { card: true },
+      select: { card: { select: { userId: true } } },
     });
     if (!wish) throw new NotFoundException('Không tìm thấy lời chúc');
     if (wish.card.userId !== userId)
@@ -41,8 +42,7 @@ export class WishesService {
       side?: string;
     },
   ) {
-    const card = await this.prisma.card.findUnique({ where: { id: cardId } });
-    if (!card) throw new NotFoundException('Không tìm thấy thiệp cưới');
+    await requirePublicCard(this.prisma, cardId);
 
     return this.prisma.wish.create({
       data: {
@@ -79,7 +79,10 @@ export class WishesService {
    * Lấy lời chúc của một thiệp cụ thể (chủ sở hữu thiệp).
    */
   async getWishesByCard(cardId: string, userId: string) {
-    const card = await this.prisma.card.findUnique({ where: { id: cardId } });
+    const card = await this.prisma.card.findUnique({
+      where: { id: cardId },
+      select: { userId: true },
+    });
     if (!card) throw new NotFoundException('Không tìm thấy thiệp');
     if (card.userId !== userId)
       throw new ForbiddenException('Bạn không có quyền xem thiệp này');

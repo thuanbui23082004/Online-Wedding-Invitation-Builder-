@@ -3,7 +3,6 @@ import { useEditorStore } from '../store/editorStore';
 import { CustomColorPicker } from './CustomColorPicker';
 import { ImageIcon } from './RightPanels/RightPanelShared';
 import '../styles/BackgroundPanel.css';
-import { assetsApi } from '../../../api/assetsApi';
 import { toast } from 'sonner';
 import { ChevronLeft } from 'lucide-react';
 import { HugeiconsIcon } from '@hugeicons/react';
@@ -42,7 +41,9 @@ interface BackgroundPanelProps {
 }
 
 export function BackgroundPanel({ onClose }: BackgroundPanelProps) {
-  const { canvasBackground, updateCanvasBackground, uploadedImages, fetchUploadedAssets } = useEditorStore();
+  const { updateCanvasBackground, fetchUploadedAssets, uploadImages } = useEditorStore.getState();
+  const canvasBackground = useEditorStore(state => state.canvasBackground);
+  const uploadedImages = useEditorStore(state => state.uploadedImages);
   const [activeTab, setActiveTab] = useState<'color' | 'image'>('color');
   const [showColorPicker, setShowColorPicker] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
@@ -70,15 +71,10 @@ export function BackgroundPanel({ onClose }: BackgroundPanelProps) {
 
     setIsUploading(true);
     try {
-      const asset = await assetsApi.uploadAsset(file);
-      updateCanvasBackground({ type: 'image', imageSrc: asset.url, imageOpacity: 1 });
-      toast.success('Tải nền lên thành công');
-      fetchUploadedAssets(); // Refresh list to show new image
-    } catch (error: any) {
-      console.error('Lỗi tải nền:', error);
-      const msg = error.response?.data?.message;
-      const errorText = Array.isArray(msg) ? msg[0] : (msg || error.message || 'Tải nền thất bại');
-      toast.error(errorText);
+      await uploadImages([file], url => {
+        updateCanvasBackground({ type: 'image', imageSrc: url, imageOpacity: 1 });
+        toast.success('Tải nền lên thành công');
+      });
     } finally {
       setIsUploading(false);
       e.target.value = '';

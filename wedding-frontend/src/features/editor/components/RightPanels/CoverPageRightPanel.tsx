@@ -6,20 +6,17 @@ import '../../styles/RightPanel.css';
 import { LibraryPickerModal } from '../Widgets/LibraryPickerModal';
 
 export function CoverPageRightPanel() {
-  const { coverPageProps, updateCoverPageProps } = useEditorStore();
+  const { updateCoverPageProps } = useEditorStore.getState();
+  const coverPageProps = useEditorStore(state => state.coverPageProps);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isLibraryModalOpen, setIsLibraryModalOpen] = useState(false);
 
   const handleCustomPatternChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (ev) => {
-      if (ev.target?.result) {
-        updateCoverPageProps({ patternCustomImage: ev.target.result as string });
-      }
-    };
-    reader.readAsDataURL(file);
+    void useEditorStore.getState().uploadImages([file], url => {
+      updateCoverPageProps({ patternCustomImage: url });
+    });
     e.target.value = '';
   };
 

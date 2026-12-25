@@ -3,7 +3,11 @@ import { ChevronLeft } from 'lucide-react';
 import '../styles/LeftToolbar.css';
 
 export function BeginPagePanel({ onClose }: { onClose: () => void }) {
-  const { currentPage, setCurrentPage } = useEditorStore();
+  const currentPage = useEditorStore(state => state.currentPage);
+  const selectPage = (page: 'cover' | 'main') => {
+    useEditorStore.getState().setCurrentPage(page);
+    onClose();
+  };
 
   return (
     <div className="lt-image-panel" style={{ width: '280px', display: 'flex', flexDirection: 'column', position: 'absolute', left: '100%', top: 0, bottom: 0, backgroundColor: '#ffffff', zIndex: 1000, borderLeft: '1px solid var(--ed-border)', boxShadow: '4px 0 12px rgba(0,0,0,0.05)' }}>
@@ -20,7 +24,7 @@ export function BeginPagePanel({ onClose }: { onClose: () => void }) {
       {/* Page List */}
       <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
         <button
-          onClick={() => setCurrentPage('cover')}
+          onClick={() => selectPage('cover')}
           style={{
             padding: '12px',
             borderRadius: '8px',
@@ -41,7 +45,7 @@ export function BeginPagePanel({ onClose }: { onClose: () => void }) {
         </button>
 
         <button
-          onClick={() => setCurrentPage('main')}
+          onClick={() => selectPage('main')}
           style={{
             padding: '12px',
             borderRadius: '8px',

@@ -1,8 +1,14 @@
+import { CoverPageRightPanel } from './RightPanels/CoverPageRightPanel';
+import { MobileBottomSheet } from './MobileBottomSheet';
+import { handles, resizeFromHandle, useCanvasGesture, type ResizeHandle } from './canvasGestures';
+import { NumberField } from './NumberField';
+import { CanvasImageBackground } from './CanvasImageBackground';
 // ============================================================
 // MAIN CANVAS COMPONENT
 // ============================================================
 
-import { useRef, useCallback, useEffect, useMemo, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
+import { memo, useRef, useLayoutEffect, useCallback, useEffect, useMemo, useState } from 'react';
 import '../styles/Canvas.css';
 import { useEditorStore } from '../store/editorStore';
 import { DEFAULT_ANIMATION_PROPS } from '../store/editorStore';
@@ -69,33 +75,132 @@ const FitIcon = () => (
 
 // ── Draggable Element ──────────────────────────────────────
 interface DraggableElementProps {
+  isSelected: boolean;
+  animationPreviewTick: number;
   element: CanvasElement;
   zoom: number;
 }
 
-function DraggableElement({ element, zoom }: DraggableElementProps) {
-  const {
-    selectElement,
-    deleteElement,
-    duplicateElement,
-    updateElementPosition,
-    updateElementSize,
-    updateElementRotation,
-    bringElementForward,
-    sendElementBackward,
-    selectedElement,
-    pushHistory,
-    animationPreviewTick,
-  } = useEditorStore();
+// Selection tools live outside the clipped, scaled artwork. Their hit areas stay
+// the same size at every zoom and other elements cannot cover the controls.
+function SelectionTools({ element, scale, frameWidth, onPreview }: {
+  element: CanvasElement;
+  scale: number;
+  frameWidth: number;
+  onPreview: (element: CanvasElement | null) => void;
+}) {
+  const { togglePositionLock, deleteElement, duplicateElement, bringElementForward, sendElementBackward,
+    updateElementPosition, updateElementRotation, pushHistory } = useEditorStore.getState();
+  const startGesture = useCanvasGesture();
+  const outline = useRef<HTMLDivElement>(null);
+  const w = element.width * scale;
+  const h = element.height * scale;
+  const cx = element.x * scale + w / 2;
+  const cy = element.y * scale + h / 2;
+  const angle = element.rotation * Math.PI / 180;
+  const extent = (Math.abs(w * Math.sin(angle)) + Math.abs(h * Math.cos(angle))) / 2;
+  const barWidth = Math.min(224, frameWidth);
+  const barLeft = Math.max(0, Math.min(frameWidth - barWidth, cx - barWidth / 2));
+  const top = cy - extent;
+  const barTop = top >= 68 ? top - 66 : (h > 380 ? 16 : cy + extent + 48);
 
+  const transform = (event: React.PointerEvent, handle: ResizeHandle | 'rotate') => {
+    const rect = outline.current?.getBoundingClientRect();
+    if (!rect) return;
+    const { clientX, clientY } = event;
+    const centerX = rect.left + rect.width / 2;
+    const centerY = rect.top + rect.height / 2;
+    const startAngle = Math.atan2(clientY - centerY, clientX - centerX);
+    let next = element;
+    startGesture(event, {
+      preview(x, y) {
+        if (handle === 'rotate') {
+          const delta = Math.atan2(y - centerY, x - centerX) - startAngle;
+          const rotation = (Math.round(element.rotation + delta * 180 / Math.PI) % 360 + 360) % 360;
+          next = { ...element, rotation };
+        } else {
+          next = resizeFromHandle(element, handle, (x - clientX) / scale, (y - clientY) / scale);
+        }
+        onPreview(next);
+      },
+      cancel() { onPreview(null); },
+      finish(moved) {
+        onPreview(null);
+        if (!moved) return;
+        if (handle === 'rotate') updateElementRotation(element.id, next.rotation);
+        else updateElementPosition(element.id, next.x, next.y, { width: next.width, height: next.height });
+        pushHistory();
+      },
+    });
+  };
 
+  return (
+    <div className="canvas-selection" onClick={event => event.stopPropagation()}>
+      <div className="canvas-el-controls" role="group" aria-label="Thao tác với phần tử"
+        style={{ top: barTop, left: barLeft, width: barWidth }}>
+        <button
+          className="canvas-el-ctrl-btn"
+          title="Đưa lên trên"
+          onClick={(e) => { e.stopPropagation(); bringElementForward(element.id); }}
+        >
+          <LayerUpIcon />
+        </button>
+        <button
+          className="canvas-el-ctrl-btn"
+          title="Đưa xuống dưới"
+          onClick={(e) => { e.stopPropagation(); sendElementBackward(element.id); }}
+        >
+          <LayerDownIcon />
+        </button>
 
-  // Persist drag state without triggering re-render
-  const dragRef = useRef({ isDragging: false, startX: 0, startY: 0, origX: 0, origY: 0 });
+        <button
+          className="canvas-el-ctrl-btn"
+          title={element.isLocked ? 'Mở khóa vị trí' : 'Khóa vị trí'}
+          aria-pressed={!!element.isLocked}
+          style={element.isLocked ? { color: 'var(--ed-primary, #be123c)' } : undefined}
+          onClick={(e) => { e.stopPropagation(); togglePositionLock(element.id); }}
+        >
+          <LockIcon />
+        </button>
+        <button
+          className="canvas-el-ctrl-btn"
+          title="Nhân bản (Ctrl+D)"
+          onClick={(e) => { e.stopPropagation(); duplicateElement(element.id); }}
+        >
+          <CopyIcon />
+        </button>
+        <button
+          className="canvas-el-ctrl-btn danger"
+          title="Xóa"
+          onClick={(e) => { e.stopPropagation(); deleteElement(element.id); }}
+        >
+          <TrashIcon />
+        </button>
+      </div>
+      {!element.isLocked && (
+        <div ref={outline} className="canvas-selection-box" style={{
+          left: element.x * scale, top: element.y * scale, width: w, height: h,
+          transform: 'rotate(' + element.rotation + 'deg)',
+        }}>
+          {handles.map(handle => {
+            if (handle.startsWith('m') && h < 66) return null;
+            if (handle.endsWith('m') && w < 66) return null;
+            return <div key={handle} className={'canvas-handle ' + handle}
+              onPointerDown={event => transform(event, handle)} />;
+          })}
+          <div className="canvas-handle rotate" title="Xoay" onPointerDown={event => transform(event, 'rotate')} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+const DraggableElement = memo(function DraggableElement({ element, zoom, animationPreviewTick, isSelected }: DraggableElementProps) {
+  const { selectElement, updateElementPosition, pushHistory } = useEditorStore.getState();
+  const startGesture = useCanvasGesture();
   const observerRef = useRef<HTMLDivElement>(null);
   const animRef = useRef<HTMLDivElement>(null);
   const [isPreviewing, setIsPreviewing] = useState(false);
-  const isSelected = selectedElement?.id === element.id;
   const ap = element.animationProps ?? DEFAULT_ANIMATION_PROPS;
 
   // ── Preview Trigger ──────────────────────────────────────
@@ -140,335 +245,41 @@ function DraggableElement({ element, zoom }: DraggableElementProps) {
     }
   }, [ap.entryEnabled, ap.entryEffect, ap.entryDuration, ap.entryEasing, isPreviewing]);
 
-  const handleMouseDown = useCallback(
-    (e: React.MouseEvent) => {
-      if ((e.target as HTMLElement).closest('.canvas-el-ctrl-btn, .canvas-handle')) return;
-      e.preventDefault();
-      e.stopPropagation();
-      selectElement(element.id);
-      const scale = zoom / 100;
-      dragRef.current = {
-        isDragging: true,
-        startX: e.clientX,
-        startY: e.clientY,
-        origX: element.x,
-        origY: element.y,
-      };
-
-      const handleMouseMove = (me: MouseEvent) => {
-        if (!dragRef.current.isDragging) return;
-        const dx = (me.clientX - dragRef.current.startX) / scale;
-        const dy = (me.clientY - dragRef.current.startY) / scale;
-        updateElementPosition(element.id, dragRef.current.origX + dx, dragRef.current.origY + dy);
-      };
-      const handleMouseUp = () => {
-        if (dragRef.current.isDragging) {
-          dragRef.current.isDragging = false;
+  const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if ((event.target as Element).closest('button, a, input, textarea, [contenteditable=true]')) return;
+    if (!event.isPrimary || event.button !== 0) return;
+    const node = observerRef.current;
+    if (!node) return;
+    if (document.activeElement instanceof HTMLInputElement || document.activeElement instanceof HTMLTextAreaElement) {
+      document.activeElement.blur();
+    }
+    const { clientX, clientY } = event;
+    const scale = zoom / 100;
+    let dx = 0;
+    let dy = 0;
+    const reset = () => {
+      node.style.translate = '';
+      node.classList.remove('canvas-moving');
+    };
+    startGesture(event, {
+      preview(x, y) {
+        if (element.isLocked) return;
+        dx = (x - clientX) / scale;
+        dy = (y - clientY) / scale;
+        node.classList.add('canvas-moving');
+        node.style.translate = dx + 'px ' + dy + 'px';
+      },
+      cancel: reset,
+      finish() {
+        reset();
+        if (dx || dy) {
+          updateElementPosition(element.id, element.x + dx, element.y + dy);
           pushHistory();
         }
-        window.removeEventListener('mousemove', handleMouseMove);
-        window.removeEventListener('mouseup', handleMouseUp);
-      };
-      window.addEventListener('mousemove', handleMouseMove);
-      window.addEventListener('mouseup', handleMouseUp);
-    },
-    [element.id, element.x, element.y, zoom, selectElement, updateElementPosition, pushHistory]
-  );
-
-  const handleResizeMouseDown = useCallback(
-    (e: React.MouseEvent, handle: string) => {
-      e.preventDefault();
-      e.stopPropagation();
-
-      const scale = zoom / 100;
-      const startX = e.clientX;
-      const startY = e.clientY;
-      const origW = element.width;
-      const origH = element.height;
-      const origX = element.x;
-      const origY = element.y;
-      const rotDeg = element.rotation || 0;
-      const rad = (rotDeg * Math.PI) / 180;
-      const cos = Math.cos(rad);
-      const sin = Math.sin(rad);
-
-      // Center of the original element
-      const cx = origX + origW / 2;
-      const cy = origY + origH / 2;
-
-      // Find the opposite corner (which stays fixed) in local space coordinates
-      let localOppositeX = 0;
-      let localOppositeY = 0;
-      if (handle.includes('t')) localOppositeY = origH / 2;
-      if (handle.includes('b')) localOppositeY = -origH / 2;
-      if (handle.includes('l')) localOppositeX = origW / 2;
-      if (handle.includes('r')) localOppositeX = -origW / 2;
-
-      // Calculate global coordinates of the fixed opposite corner
-      const fixedX = cx + (localOppositeX * cos - localOppositeY * sin);
-      const fixedY = cy + (localOppositeX * sin + localOppositeY * cos);
-
-      const handleMouseMove = (me: MouseEvent) => {
-        const dx = (me.clientX - startX) / scale;
-        const dy = (me.clientY - startY) / scale;
-
-        // Project raw mouse delta onto the element's rotated local axes
-        const localDx = dx * cos + dy * sin;
-        const localDy = -dx * sin + dy * cos;
-
-        let newW = origW;
-        let newH = origH;
-
-        if (handle.includes('r')) {
-          newW = Math.max(15, origW + localDx);
-        } else if (handle.includes('l')) {
-          newW = Math.max(15, origW - localDx);
-        }
-
-        if (handle.includes('b')) {
-          newH = Math.max(15, origH + localDy);
-        } else if (handle.includes('t')) {
-          newH = Math.max(15, origH - localDy);
-        }
-
-        // Apply aspect ratio lock if configured (e.g. for locked images)
-        const isAspectLocked = element.type === 'image' && element.imageProps?.lockAspectRatio;
-        if (isAspectLocked) {
-          const ratio = origW / origH;
-          if (handle === 'tr' || handle === 'bl' || handle === 'tl' || handle === 'br') {
-            if (newW / ratio > newH) {
-              newH = newW / ratio;
-            } else {
-              newW = newH * ratio;
-            }
-          }
-        }
-
-        // Compute new center relative to the fixed opposite corner
-        let newLocalOppositeX = 0;
-        let newLocalOppositeY = 0;
-        if (handle.includes('t')) newLocalOppositeY = newH / 2;
-        if (handle.includes('b')) newLocalOppositeY = -newH / 2;
-        if (handle.includes('l')) newLocalOppositeX = newW / 2;
-        if (handle.includes('r')) newLocalOppositeX = -newW / 2;
-
-        const newCx = fixedX - (newLocalOppositeX * cos - newLocalOppositeY * sin);
-        const newCy = fixedY - (newLocalOppositeX * sin + newLocalOppositeY * cos);
-
-        const newX = newCx - newW / 2;
-        const newY = newCy - newH / 2;
-
-        updateElementPosition(element.id, newX, newY);
-        updateElementSize(element.id, newW, newH);
-      };
-
-      const handleMouseUp = () => {
-        pushHistory();
-        window.removeEventListener('mousemove', handleMouseMove);
-        window.removeEventListener('mouseup', handleMouseUp);
-      };
-
-      window.addEventListener('mousemove', handleMouseMove);
-      window.addEventListener('mouseup', handleMouseUp);
-    },
-    [element, zoom, updateElementPosition, updateElementSize, pushHistory]
-  );
-
-  const handleRotateMouseDown = useCallback(
-    (e: React.MouseEvent) => {
-      e.preventDefault();
-      e.stopPropagation();
-
-      const el = document.querySelector(`[data-element-id="${element.id}"]`);
-      if (!el) return;
-      const rect = el.getBoundingClientRect();
-      const cx = rect.left + rect.width / 2;
-      const cy = rect.top + rect.height / 2;
-
-      const handleMouseMove = (me: MouseEvent) => {
-        const dx = me.clientX - cx;
-        const dy = me.clientY - cy;
-        // atan2 returns angle in radians, subtract 90 degrees since handle is positioned on top of element
-        const angleRad = Math.atan2(dy, dx);
-        let angleDeg = (angleRad * 180) / Math.PI - 90;
-        if (angleDeg < 0) angleDeg += 360;
-        angleDeg = Math.round(angleDeg);
-
-        updateElementRotation(element.id, angleDeg);
-      };
-
-      const handleMouseUp = () => {
-        pushHistory();
-        window.removeEventListener('mousemove', handleMouseMove);
-        window.removeEventListener('mouseup', handleMouseUp);
-      };
-
-      window.addEventListener('mousemove', handleMouseMove);
-      window.addEventListener('mouseup', handleMouseUp);
-    },
-    [element.id, updateElementRotation, pushHistory]
-  );
-
-  const handleTouchStart = useCallback(
-    (e: React.TouchEvent) => {
-      if ((e.target as HTMLElement).closest('.canvas-el-ctrl-btn, .canvas-handle')) return;
-      e.stopPropagation();
-      e.preventDefault(); // Prevent canvas scroll while dragging element
-      selectElement(element.id);
-      const touch = e.touches[0];
-      const scale = zoom / 100;
-      dragRef.current = {
-        isDragging: true,
-        startX: touch.clientX,
-        startY: touch.clientY,
-        origX: element.x,
-        origY: element.y,
-      };
-
-      const handleTouchMove = (te: TouchEvent) => {
-        if (!dragRef.current.isDragging) return;
-        te.preventDefault(); // Prevent scroll during drag
-        const touchMove = te.touches[0];
-        const dx = (touchMove.clientX - dragRef.current.startX) / scale;
-        const dy = (touchMove.clientY - dragRef.current.startY) / scale;
-        updateElementPosition(element.id, dragRef.current.origX + dx, dragRef.current.origY + dy);
-      };
-      const handleTouchEnd = () => {
-        if (dragRef.current.isDragging) {
-          dragRef.current.isDragging = false;
-          pushHistory();
-        }
-        window.removeEventListener('touchmove', handleTouchMove);
-        window.removeEventListener('touchend', handleTouchEnd);
-      };
-      window.addEventListener('touchmove', handleTouchMove, { passive: false });
-      window.addEventListener('touchend', handleTouchEnd);
-    },
-    [element.id, element.x, element.y, zoom, selectElement, updateElementPosition, pushHistory]
-  );
-
-  const handleResizeTouchStart = useCallback(
-    (e: React.TouchEvent, handle: string) => {
-      e.stopPropagation();
-      e.preventDefault(); // Prevent canvas scroll while resizing
-      const scale = zoom / 100;
-      const touch = e.touches[0];
-      const startX = touch.clientX;
-      const startY = touch.clientY;
-      const origW = element.width;
-      const origH = element.height;
-      const origX = element.x;
-      const origY = element.y;
-      const rotDeg = element.rotation || 0;
-      const rad = (rotDeg * Math.PI) / 180;
-      const cos = Math.cos(rad);
-      const sin = Math.sin(rad);
-
-      const cx = origX + origW / 2;
-      const cy = origY + origH / 2;
-
-      let localOppositeX = 0;
-      let localOppositeY = 0;
-      if (handle.includes('t')) localOppositeY = origH / 2;
-      if (handle.includes('b')) localOppositeY = -origH / 2;
-      if (handle.includes('l')) localOppositeX = origW / 2;
-      if (handle.includes('r')) localOppositeX = -origW / 2;
-
-      const fixedX = cx + (localOppositeX * cos - localOppositeY * sin);
-      const fixedY = cy + (localOppositeX * sin + localOppositeY * cos);
-
-      const handleTouchMove = (te: TouchEvent) => {
-        te.preventDefault(); // Prevent scroll during resize
-        const touchMove = te.touches[0];
-        const dx = (touchMove.clientX - startX) / scale;
-        const dy = (touchMove.clientY - startY) / scale;
-        const localDx = dx * cos + dy * sin;
-        const localDy = -dx * sin + dy * cos;
-
-        let newW = origW;
-        let newH = origH;
-        if (handle.includes('r')) {
-          newW = Math.max(15, origW + localDx);
-        } else if (handle.includes('l')) {
-          newW = Math.max(15, origW - localDx);
-        }
-        if (handle.includes('b')) {
-          newH = Math.max(15, origH + localDy);
-        } else if (handle.includes('t')) {
-          newH = Math.max(15, origH - localDy);
-        }
-
-        const isAspectLocked = element.type === 'image' && element.imageProps?.lockAspectRatio;
-        if (isAspectLocked) {
-          const ratio = origW / origH;
-          if (handle === 'tr' || handle === 'bl' || handle === 'tl' || handle === 'br') {
-            if (newW / ratio > newH) {
-              newH = newW / ratio;
-            } else {
-              newW = newH * ratio;
-            }
-          }
-        }
-
-        let newLocalOppositeX = 0;
-        let newLocalOppositeY = 0;
-        if (handle.includes('t')) newLocalOppositeY = newH / 2;
-        if (handle.includes('b')) newLocalOppositeY = -newH / 2;
-        if (handle.includes('l')) newLocalOppositeX = newW / 2;
-        if (handle.includes('r')) newLocalOppositeX = -newW / 2;
-
-        const newCx = fixedX - (newLocalOppositeX * cos - newLocalOppositeY * sin);
-        const newCy = fixedY - (newLocalOppositeX * sin + newLocalOppositeY * cos);
-        const newX = newCx - newW / 2;
-        const newY = newCy - newH / 2;
-
-        updateElementPosition(element.id, newX, newY);
-        updateElementSize(element.id, newW, newH);
-      };
-
-      const handleTouchEnd = () => {
-        pushHistory();
-        window.removeEventListener('touchmove', handleTouchMove);
-        window.removeEventListener('touchend', handleTouchEnd);
-      };
-      window.addEventListener('touchmove', handleTouchMove, { passive: false });
-      window.addEventListener('touchend', handleTouchEnd);
-    },
-    [element, zoom, updateElementPosition, updateElementSize, pushHistory]
-  );
-
-  const handleRotateTouchStart = useCallback(
-    (e: React.TouchEvent) => {
-      e.stopPropagation();
-      e.preventDefault(); // Prevent canvas scroll while rotating
-      const el = document.querySelector(`[data-element-id="${element.id}"]`);
-      if (!el) return;
-      const rect = el.getBoundingClientRect();
-      const cx = rect.left + rect.width / 2;
-      const cy = rect.top + rect.height / 2;
-
-      const handleTouchMove = (te: TouchEvent) => {
-        te.preventDefault(); // Prevent scroll during rotate
-        const touchMove = te.touches[0];
-        const dx = touchMove.clientX - cx;
-        const dy = touchMove.clientY - cy;
-        const angleRad = Math.atan2(dy, dx);
-        let angleDeg = (angleRad * 180) / Math.PI - 90;
-        if (angleDeg < 0) angleDeg += 360;
-        angleDeg = Math.round(angleDeg);
-        updateElementRotation(element.id, angleDeg);
-      };
-      const handleTouchEnd = () => {
-        pushHistory();
-        window.removeEventListener('touchmove', handleTouchMove);
-        window.removeEventListener('touchend', handleTouchEnd);
-      };
-      window.addEventListener('touchmove', handleTouchMove, { passive: false });
-      window.addEventListener('touchend', handleTouchEnd);
-    },
-    [element.id, updateElementRotation, pushHistory]
-  );
-
+        selectElement(element.id);
+      },
+    });
+  };
 
   const entryWrapperStyle: React.CSSProperties = {
     position: 'absolute',
@@ -505,9 +316,9 @@ function DraggableElement({ element, zoom }: DraggableElementProps) {
         <div
           className={`canvas-element ${isSelected ? 'selected' : ''} ${loopClass}`}
           style={innerWrapperStyle}
-          onMouseDown={handleMouseDown}
-          onTouchStart={handleTouchStart}
+          onPointerDown={handlePointerDown}
           data-element-id={element.id}
+          data-locked={!!element.isLocked}
         >
           {/* Selection border overlay */}
           <div className="canvas-el-border" />
@@ -535,7 +346,7 @@ function DraggableElement({ element, zoom }: DraggableElementProps) {
             <CalendarEditorElement element={element} zoom={zoom} />
           )}
           {element.type === 'album' && (
-            <AlbumEditorElement element={element} zoom={zoom} />
+            <AlbumEditorElement element={element} zoom={zoom} isSelected={isSelected} />
           )}
           {element.type === 'form' && (
             <FormEditorElement element={element} zoom={zoom} />
@@ -544,146 +355,105 @@ function DraggableElement({ element, zoom }: DraggableElementProps) {
             <ButtonEditorElement element={element} zoom={zoom} />
           )}
 
-          {/* Controls – visible only when selected */}
-          {isSelected && (
-            <>
-              {/* Top controls bar */}
-              <div
-                className="canvas-el-controls"
-                onMouseDown={(e) => { e.stopPropagation(); e.preventDefault(); }}
-              >
-                <button
-                  className="canvas-el-ctrl-btn"
-                  title="Đưa lên trên"
-                  onClick={(e) => { e.stopPropagation(); console.log("hihih"); bringElementForward(element.id); }}
-                >
-                  <LayerUpIcon />
-                </button>
-                <button
-                  className="canvas-el-ctrl-btn"
-                  title="Đưa xuống dưới"
-                  onClick={(e) => { e.stopPropagation(); sendElementBackward(element.id); }}
-                >
-                  <LayerDownIcon />
-                </button>
-
-                <button
-                  className="canvas-el-ctrl-btn"
-                  title="Khóa"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <LockIcon />
-                </button>
-                <button
-                  className="canvas-el-ctrl-btn"
-                  title="Nhân bản"
-                  onClick={(e) => { e.stopPropagation(); duplicateElement(element.id); }}
-                >
-                  <CopyIcon />
-                </button>
-                <button
-                  className="canvas-el-ctrl-btn danger"
-                  title="Xóa"
-                  onClick={(e) => { e.stopPropagation(); deleteElement(element.id); }}
-                >
-                  <TrashIcon />
-                </button>
-              </div>
-
-
-              {/* Resize handles */}
-              <div className="canvas-handle tl" onMouseDown={(e) => handleResizeMouseDown(e, 'tl')} onTouchStart={(e) => handleResizeTouchStart(e, 'tl')} />
-              <div className="canvas-handle tr" onMouseDown={(e) => handleResizeMouseDown(e, 'tr')} onTouchStart={(e) => handleResizeTouchStart(e, 'tr')} />
-              <div className="canvas-handle bl" onMouseDown={(e) => handleResizeMouseDown(e, 'bl')} onTouchStart={(e) => handleResizeTouchStart(e, 'bl')} />
-              <div className="canvas-handle br" onMouseDown={(e) => handleResizeMouseDown(e, 'br')} onTouchStart={(e) => handleResizeTouchStart(e, 'br')} />
-              <div className="canvas-handle tm" onMouseDown={(e) => handleResizeMouseDown(e, 'tm')} onTouchStart={(e) => handleResizeTouchStart(e, 'tm')} />
-              <div className="canvas-handle bm" onMouseDown={(e) => handleResizeMouseDown(e, 'bm')} onTouchStart={(e) => handleResizeTouchStart(e, 'bm')} />
-              <div className="canvas-handle ml" onMouseDown={(e) => handleResizeMouseDown(e, 'ml')} onTouchStart={(e) => handleResizeTouchStart(e, 'ml')} />
-              <div className="canvas-handle mr" onMouseDown={(e) => handleResizeMouseDown(e, 'mr')} onTouchStart={(e) => handleResizeTouchStart(e, 'mr')} />
-              <div className="canvas-handle rotate" onMouseDown={handleRotateMouseDown} onTouchStart={handleRotateTouchStart} />
-            </>
-          )}
-
         </div>
       </div>
     </div>
   );
-}
+});
 
 // ── Main Canvas ────────────────────────────────────────────
 export function MainCanvas() {
   const {
     currentPage,
-    elements,
+    elements, selectedId, animationPreviewTick,
     zoom,
     setZoom,
     showGrid,
     toggleGrid,
-    canvasHeight,
+    canvasHeight, canvasWidth,
     setCanvasSize,
     selectElement,
-    undo,
-    redo,
+
     addImageElement,
     canvasBackground,
-    editorMode,
-    saveCanvasNow,
-    saveTemplateNow,
-  } = useEditorStore();
+  } = useEditorStore(useShallow(state => ({
+    selectedId: state.selectedElement?.id, animationPreviewTick: state.animationPreviewTick,
+    currentPage: state.currentPage, elements: state.elements, zoom: state.zoom, setZoom: state.setZoom,
+    showGrid: state.showGrid, toggleGrid: state.toggleGrid, canvasHeight: state.canvasHeight, canvasWidth: state.canvasWidth,
+    setCanvasSize: state.setCanvasSize, selectElement: state.selectElement, addImageElement: state.addImageElement, canvasBackground: state.canvasBackground,
+  })));
   const canvasRef = useRef<HTMLDivElement>(null!);
-  // Keyboard shortcuts
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement;
-      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) {
-        return;
-      }
-
-      if (e.key === 'Escape') selectElement(null);
-      if (e.ctrlKey && e.key === '=') { e.preventDefault(); setZoom(zoom + 10); }
-      if (e.ctrlKey && e.key === '-') { e.preventDefault(); setZoom(zoom - 10); }
-      if (e.ctrlKey && e.key === '0') { e.preventDefault(); setZoom(100); }
-
-      if (e.ctrlKey && (e.key === 'z' || e.key === 'Z') && !e.shiftKey) {
-        e.preventDefault();
-        undo();
-      }
-      if (e.ctrlKey && (e.key === 'y' || e.key === 'Y' || (e.shiftKey && (e.key === 'z' || e.key === 'Z')))) {
-        e.preventDefault();
-        redo();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [zoom, setZoom, selectElement, undo, redo]);
-
+  const [editingCover, setEditingCover] = useState(false);
+  const workspace = useRef<HTMLDivElement>(null);
+  const mainScroll = useRef(0);
+  useLayoutEffect(() => {
+    const node = workspace.current;
+    if (!node) return;
+    node.scrollTop = currentPage === 'main' ? mainScroll.current : 0;
+    return () => { if (currentPage === 'main') mainScroll.current = node.scrollTop; };
+  }, [currentPage]);
+  const [draft, setDraft] = useState<CanvasElement | null>(null);
+  const [draftHeight, setDraftHeight] = useState<number | null>(null);
+  const startHeightGesture = useCanvasGesture();
+  const selected = selectedId ? elements.find(el => el.id === selectedId) : null;
+  const preview = draft && draft.id === selectedId ? draft : null;
   const scale = zoom / 100;
+  const width = currentPage === 'cover' ? 500 : canvasWidth;
+  const height = currentPage === 'cover' ? 900 : draftHeight ?? canvasHeight;
+  const pushHistory = useEditorStore(state => state.pushHistory);
 
-  const handleHeightDrag = useCallback((e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    const startY = e.clientY;
-    const startHeight = canvasHeight;
+  const fitWidth = useCallback(() => {
+    const node = workspace.current;
+    if (!node) return 100;
+    const style = getComputedStyle(node);
+    const available = node.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    return Math.max(25, Math.min(100, Math.floor(available * 100 / width)));
+  }, [width]);
+  useLayoutEffect(() => {
+    const node = workspace.current;
+    if (!node) return;
+    let lastFit = fitWidth();
+    setZoom(lastFit);
+    const observer = new ResizeObserver(() => {
+      const nextFit = fitWidth();
+      // Follow the viewport while fitted. Respect an explicit zoom level.
+      if (nextFit !== lastFit && useEditorStore.getState().zoom === lastFit) setZoom(nextFit);
+      lastFit = nextFit;
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [fitWidth, setZoom]);
 
-    const handleMouseMove = (me: MouseEvent) => {
-      const dy = (me.clientY - startY) / scale;
-      const newHeight = Math.max(200, Math.round(startHeight + dy));
-      setCanvasSize(500, newHeight);
-    };
+  const previousZoom = useRef(zoom);
+  useLayoutEffect(() => {
+    const node = workspace.current;
+    const before = previousZoom.current;
+    previousZoom.current = zoom;
+    if (!node || zoom === before) return;
+    // Preserve the area being edited when zooming a long invitation.
+    if (node.scrollTop > 0) node.scrollTop = (node.scrollTop + node.clientHeight / 2) * zoom / before - node.clientHeight / 2;
+    node.scrollLeft = (node.scrollWidth - node.clientWidth) / 2;
+  }, [zoom]);
 
-    const handleMouseUp = () => {
-      window.removeEventListener('mousemove', handleMouseMove);
-      window.removeEventListener('mouseup', handleMouseUp);
-      if (editorMode === 'template') {
-        saveTemplateNow();
-      } else {
-        saveCanvasNow();
-      }
-    };
-
-    window.addEventListener('mousemove', handleMouseMove);
-    window.addEventListener('mouseup', handleMouseUp);
-  }, [canvasHeight, scale, setCanvasSize, editorMode, saveTemplateNow, saveCanvasNow]);
+  const commitHeight = (value: number) => {
+    setCanvasSize(canvasWidth, value);
+    pushHistory();
+  };
+  const handleHeightDrag = (event: React.PointerEvent) => {
+    const startY = event.clientY;
+    let next = canvasHeight;
+    startHeightGesture(event, {
+      preview(_, y) {
+        next = Math.max(200, Math.round(canvasHeight + (y - startY) / scale));
+        setDraftHeight(next);
+      },
+      finish(moved) {
+        setDraftHeight(null);
+        if (moved) commitHeight(next);
+      },
+      cancel() { setDraftHeight(null); },
+    });
+  };
 
   const handleDragOver = useCallback((e: React.DragEvent) => {
     e.preventDefault();
@@ -694,30 +464,17 @@ export function MainCanvas() {
     e.preventDefault();
     const files = e.dataTransfer.files;
     if (files && files.length > 0) {
-      // Drop file from local computer
-      Array.from(files).forEach((file) => {
-        if (!file.type.startsWith('image/')) return;
-        const reader = new FileReader();
-        reader.onload = (ev) => {
-          const src = ev.target?.result as string;
-          if (src) {
-            let posX = 50;
-            let posY = 50;
-            if (canvasRef.current) {
-              const rect = canvasRef.current.getBoundingClientRect();
-              posX = (e.clientX - rect.left) / scale - 120;
-              posY = (e.clientY - rect.top) / scale - 150;
-            }
-            addImageElement(src, file.name, posX, posY);
-          }
-        };
-        reader.readAsDataURL(file);
+      const rect = canvasRef.current?.getBoundingClientRect();
+      const x = rect ? (e.clientX - rect.left) / scale - 120 : 50;
+      const y = rect ? (e.clientY - rect.top) / scale - 150 : 50;
+      void useEditorStore.getState().uploadImages(Array.from(files), (url, file) => {
+        addImageElement(url, file.name, x, y);
       });
     } else {
       // Drop image thumbnail from LeftToolbar
       const src = e.dataTransfer.getData('text/plain');
       const name = e.dataTransfer.getData('image-name') || 'Hình ảnh';
-      if (src) {
+      if (src && !/^(data|blob):/i.test(src.trim())) {
         let posX = 50;
         let posY = 50;
         if (canvasRef.current) {
@@ -735,19 +492,26 @@ export function MainCanvas() {
     <div className="editor-canvas-area">
       {/* Top-left Canvas Controls */}
       <div className="canvas-controls-top">
-        <button
+        {currentPage === 'cover' ? (
+          <button className="canvas-ctrl-btn cover-edit-mobile" onClick={() => setEditingCover(true)}>Sửa trang mở đầu</button>
+        ) : <button
           id="btn-toggle-grid"
+          aria-pressed={showGrid}
           className={`canvas-ctrl-btn ${showGrid ? 'active' : ''}`}
           onClick={toggleGrid}
           title="Bật/Tắt lưới"
         >
           <GridIcon />
           Lưới
-        </button>
+        </button>}
       </div>
+      <MobileBottomSheet title="Trang mở đầu" isOpen={currentPage === 'cover' && editingCover} onClose={() => setEditingCover(false)}>
+        <CoverPageRightPanel />
+      </MobileBottomSheet>
 
       {/* Canvas Workspace */}
       <div
+        ref={workspace}
         className="canvas-workspace"
         onClick={() => selectElement(null)}
         onDragOver={handleDragOver}
@@ -764,64 +528,38 @@ export function MainCanvas() {
           </defs>
         </svg>
 
-        {currentPage === 'cover' ? (
-          <div
-            className="canvas-scale-wrapper"
-            style={{
-              transform: `scale(${scale})`,
-              margin: 'auto',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              transformOrigin: 'top center',
-              paddingTop: '40px',
-              paddingBottom: '60px',
-            }}
-          >
-            <div
-              className="canvas-frame"
-              style={{ width: 500, height: 900, margin: 0, overflow: 'hidden', borderRadius: '12px' }}
-              onClick={(e) => e.stopPropagation()}
-            >
-              <CoverPagePreview />
-            </div>
-          </div>
-        ) : (
-          <div
-            className="canvas-scale-wrapper"
-            style={{
-              transform: `scale(${scale})`,
-              margin: 'auto',
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              transformOrigin: 'top center',
-              paddingBottom: '60px' // Space for the pill
-            }}
-          >
+        <div className="canvas-scale-wrapper" style={{ width: width * scale }}>
+          <div className="canvas-stage" style={{ height: height * scale }}>
+            {currentPage === 'cover' ? (
+              <div className="canvas-frame" style={{ width, height, transform: 'scale(' + scale + ')', borderRadius: 12 }}
+                onClick={event => event.stopPropagation()}>
+                <CoverPagePreview onOpen={() => useEditorStore.getState().setCurrentPage('main')} />
+              </div>
+            ) : (
             <div
               id="editor-canvas-frame"
               className="canvas-frame"
               ref={canvasRef}
               style={{
-                width: 500, // Hardcoded width as requested
-                height: canvasHeight,
+                width, height, transform: 'scale(' + scale + ')',
                 margin: 0,
                 ...(canvasBackground.type === 'solid' && { backgroundColor: canvasBackground.color }),
                 ...(canvasBackground.type === 'gradient' && { backgroundImage: `linear-gradient(${canvasBackground.gradientAngle}deg, ${canvasBackground.gradientFrom}, ${canvasBackground.gradientTo})` }),
-                ...(canvasBackground.type === 'image' && { backgroundImage: `url(${canvasBackground.imageSrc})`, backgroundSize: 'cover', backgroundPosition: 'center', opacity: canvasBackground.imageOpacity }),
+                ...(canvasBackground.type === 'image' && { backgroundColor: '#fff' }),
               }}
-              onClick={(e) => e.stopPropagation()}
+              onClick={event => {
+                if ((event.target as Element).closest('[data-element-id]')) event.stopPropagation();
+              }}
             >
+              <CanvasImageBackground background={canvasBackground} />
               {/* Grid overlay */}
               {showGrid && <div className="canvas-grid" />}
 
               {/* ── Element list – dispatched by type ── */}
-              {[...elements]
-                .sort((a, b) => a.zIndex - b.zIndex)
-                .map((el) => (
-                  <DraggableElement key={el.id} element={el} zoom={zoom} />
-                ))}
+              {elements.map((el) => (
+                <DraggableElement key={el.id} element={preview?.id === el.id ? preview : el} zoom={zoom}
+                  isSelected={selectedId === el.id} animationPreviewTick={animationPreviewTick} />
+              ))}
 
               {/* Empty state hint */}
               {elements.length === 0 && (
@@ -832,57 +570,43 @@ export function MainCanvas() {
               </div>
             )}
 
-            {/* Bottom drag handle */}
-            <div className="canvas-bottom-resize-area" onMouseDown={handleHeightDrag}>
+            </div>
+            )}
+          </div>
+          {currentPage === 'main' && <>
+            {selected && <SelectionTools key={selected.id} element={preview ?? selected} scale={scale}
+              frameWidth={width * scale} onPreview={setDraft} />}
+            <div className="canvas-bottom-resize-area" style={{ top: height * scale }}
+              onPointerDown={handleHeightDrag} onClick={event => event.stopPropagation()}>
               <div className="canvas-bottom-resize-line" />
             </div>
-          </div>
-
-          {/* Height Pill UI */}
-          <div className="canvas-height-pill" onClick={(e) => e.stopPropagation()}>
-            <button
-              className="canvas-height-pill-btn"
-              onClick={() => {
-                setCanvasSize(500, Math.max(200, canvasHeight - 10));
-                if (editorMode === 'template') saveTemplateNow(); else saveCanvasNow();
-              }}
-            >
-              <MinusIcon />
-            </button>
-            <input
-              type="number"
-              className="canvas-height-pill-input"
-              value={canvasHeight}
-              onChange={(e) => setCanvasSize(500, Math.max(200, parseInt(e.target.value) || 200))}
-              onBlur={() => {
-                if (editorMode === 'template') saveTemplateNow(); else saveCanvasNow();
-              }}
-            />
-            <span style={{ fontSize: '12px', color: 'var(--ed-text-secondary)', marginRight: '4px' }}>px</span>
-            <button
-              className="canvas-height-pill-btn"
-              onClick={() => {
-                setCanvasSize(500, canvasHeight + 10);
-                if (editorMode === 'template') saveTemplateNow(); else saveCanvasNow();
-              }}
-            >
-              <PlusIcon />
-            </button>
-          </div>
-          </div>
-        )}
+            <div className="canvas-height-pill" onClick={event => event.stopPropagation()}>
+              <button className="canvas-height-pill-btn" aria-label="Giảm chiều cao thiệp"
+                disabled={canvasHeight <= 200} onClick={() => commitHeight(Math.max(200, canvasHeight - 10))}>
+                <MinusIcon />
+              </button>
+              <NumberField className="canvas-height-pill-input" label="Chiều cao thiệp"
+                value={height} min={200} onCommit={commitHeight} />
+              <span style={{ fontSize: 12, color: 'var(--ed-text-secondary)' }}>px</span>
+              <button className="canvas-height-pill-btn" aria-label="Tăng chiều cao thiệp"
+                onClick={() => commitHeight(canvasHeight + 10)}>
+                <PlusIcon />
+              </button>
+            </div>
+          </>}
+        </div>
       </div>
 
       {/* Zoom Controls – bottom right */}
       <div className="canvas-zoom-controls">
-        <button id="btn-zoom-in" className="canvas-zoom-btn" onClick={() => setZoom(zoom + 10)} title="Phóng to">
+        <button disabled={zoom >= 200} id="btn-zoom-in" className="canvas-zoom-btn" onClick={() => setZoom(zoom + 10)} title="Phóng to">
           <PlusIcon />
         </button>
         <div className="canvas-zoom-display">{zoom}%</div>
-        <button id="btn-zoom-out" className="canvas-zoom-btn" onClick={() => setZoom(zoom - 10)} title="Thu nhỏ">
+        <button disabled={zoom <= 25} id="btn-zoom-out" className="canvas-zoom-btn" onClick={() => setZoom(zoom - 10)} title="Thu nhỏ">
           <MinusIcon />
         </button>
-        <button id="btn-zoom-fit" className="canvas-zoom-btn" onClick={() => setZoom(100)} title="Vừa màn hình" style={{ marginTop: 2 }}>
+        <button id="btn-zoom-fit" className="canvas-zoom-btn" onClick={() => setZoom(fitWidth())} title="Vừa màn hình" style={{ marginTop: 2 }}>
           <FitIcon />
         </button>
       </div>

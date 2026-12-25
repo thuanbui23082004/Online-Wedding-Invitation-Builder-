@@ -1,3 +1,4 @@
+import { EditorDialog } from '../EditorDialog';
 import React, { useState, useEffect, useRef } from 'react';
 import { useEditorStore } from '../../store/editorStore';
 import { assetsApi } from '../../../../api/assetsApi';
@@ -73,7 +74,7 @@ export function AssetPickerModal({ isOpen, onClose, onSelect, multiple = true }:
   };
 
   return (
-    <div className="fixed inset-0 z-[100000] flex items-center justify-center bg-black/60 backdrop-blur-sm" onClick={onClose}>
+    <EditorDialog label="Chọn ảnh" className="fixed inset-0 z-[100000] flex items-center justify-center bg-black/60 backdrop-blur-sm" onClose={onClose}>
       <div className="bg-white rounded-xl shadow-2xl w-[90vw] max-w-2xl max-h-[85vh] flex flex-col overflow-hidden" onClick={(e) => e.stopPropagation()}>
         {/* Header */}
         <div className="px-6 py-4 border-b flex items-center justify-between bg-gray-50">
@@ -115,7 +116,7 @@ export function AssetPickerModal({ isOpen, onClose, onSelect, multiple = true }:
                   onClick={() => toggleSelect(img.src)}
                   className={`aspect-square rounded-lg overflow-hidden relative cursor-pointer group border-2 transition-all ${isSelected ? 'border-rose-500 shadow-md transform scale-[0.98]' : 'border-transparent shadow-sm'}`}
                 >
-                  <img src={img.thumbnailSrc ?? img.src} alt={img.name} className="w-full h-full object-cover" />
+                  <img loading="lazy" decoding="async" src={img.thumbnailSrc ?? img.src} alt={img.name} className="w-full h-full object-cover" />
                   
                   {/* Overlay on hover or selected */}
                   <div className={`absolute inset-0 bg-black/20 transition-opacity ${isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`} />
@@ -158,6 +159,6 @@ export function AssetPickerModal({ isOpen, onClose, onSelect, multiple = true }:
           </div>
         </div>
       </div>
-    </div>
+    </EditorDialog>
   );
 }

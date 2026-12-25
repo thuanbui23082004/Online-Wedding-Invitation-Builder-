@@ -22,7 +22,7 @@ const WIDGETS = [
 ];
 
 export function WidgetsPanel({ onClose }: { onClose: () => void }) {
-  const { addCountdownElement, addMapElement, addQrCodeElement, addCalendarElement, addAlbumElement, addFormElement, addButtonContactElement } = useEditorStore();
+  const { addCountdownElement, addMapElement, addQrCodeElement, addCalendarElement, addAlbumElement, addFormElement, addButtonContactElement } = useEditorStore.getState();
 
   const handleAddWidget = (id: string) => {
     if (id === 'countdown') {

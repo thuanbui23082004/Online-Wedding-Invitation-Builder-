@@ -50,7 +50,7 @@
   --ed-header-h: 64px;
   --ed-toolbar-w: 72px;
   --ed-right-panel-w: 360px;
-  --ed-filmstrip-h: 100px;
+
 
   /* Typography */
   --ed-font: 'Inter', system-ui, -apple-system, sans-serif;
@@ -66,6 +66,7 @@
   flex-direction: column;
   width: 100vw;
   height: 100vh;
+  height: 100dvh;
   overflow: hidden;
   font-family: var(--ed-font);
   background: var(--ed-bg-base);
@@ -177,4 +178,34 @@ textarea {
   font-family: inherit;
   font-size: inherit;
   color: inherit;
+}
+/* Let the canvas and tool sheets own their hit areas while dialogs are open. */
+.editor-root:has([aria-modal="true"]) > :global(.linh-widget) { display: none; }
+.editor-root > :global(.linh-widget) {
+  z-index: 110;
+  bottom: 16px;
+  right: 16px;
+}
+.editor-root > :global(.linh-widget) :global(.linh-widget__trigger) > div:first-child {
+  width: 46px !important;
+  height: 46px !important;
+}
+.editor-root > :global(.linh-widget) :global(.linh-widget__label),
+.editor-root > :global(.linh-widget) :global(.linh-widget__badge) { display: none; }
+.editor-root > :global(.linh-widget) :global(.linh-panel) {
+  width: min(360px, 94vw);
+  height: min(520px, calc(100dvh - 192px));
+}
+@media (max-width: 768px) {
+  .editor-root > :global(.linh-widget) {
+    flex-direction: column-reverse;
+    top: calc(var(--ed-header-h) + 6px);
+    right: 12px;
+    bottom: auto;
+    gap: 6px;
+  }
+  .editor-root > :global(.linh-widget) :global(.linh-widget__trigger) > div:first-child {
+    width: 40px !important;
+    height: 40px !important;
+  }
 }

@@ -8,9 +8,10 @@ import { ThreeDSlider, FlatSlider, GridCollage, MixedCollage } from '../ImageEdi
 interface AlbumEditorElementProps {
   element: CanvasElement;
   zoom: number;
+  isSelected?: boolean;
 }
 
-export function AlbumEditorElement({ element, zoom }: AlbumEditorElementProps) {
+export function AlbumEditorElement({ element, zoom, isSelected }: AlbumEditorElementProps) {
   const rawProps: Partial<import('../../types/editor.types').AlbumContent> = element.albumProps || {};
   const props = { 
     ...DEFAULT_ALBUM_PROPS, 
@@ -25,14 +26,14 @@ export function AlbumEditorElement({ element, zoom }: AlbumEditorElementProps) {
 
   // Autoplay
   useEffect(() => {
-    if (props.images.length <= 1 || element.isSelected) return;
+    if (props.images.length <= 1 || isSelected) return;
     
     const interval = setInterval(() => {
       setCurrentIndex((prev) => (prev + 1) % props.images.length);
     }, props.delay * 1000);
 
     return () => clearInterval(interval);
-  }, [props.images.length, props.delay, element.isSelected]);
+  }, [props.images.length, props.delay, isSelected]);
 
   // Safe index
   useEffect(() => {

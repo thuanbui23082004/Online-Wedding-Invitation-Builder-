@@ -2,52 +2,50 @@
 // APP ROOT - Routes
 // ============================================================
 
-import { EditorPage } from './features/editor/page/EditorPage';
 import { BrowserRouter, Routes, Route, Navigate, useParams } from "react-router-dom";
 
-import LandingPage from "./pages/LandingPage/LandingPage";
 import PublicLandingPage from "./pages/PublicLandingPage/PublicLandingPage";
-import LoginPage from "./features/auth/pages/LoginPage";
-import SignupPage from "./features/auth/pages/SignupPage";
-import ResetPasswordPage from "./features/auth/pages/ResetPasswordPage";
-import LoadingPage from "./pages/Loading/Loadingpage";
+
+import LoadingPage, { LoadingScreen } from "./pages/Loading/Loadingpage";
 import { Toaster } from 'sonner';
-import { useEffect } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { useAuthStore } from './store/authStore';
-import { MyCardsPage } from './pages/MyCardsPage/MyCardsPage';
-import CardDetailPage from './pages/Dashboard/CardDetailPage/CardDetailPage';
+
 import { PageTransition } from './components/PageTransition';
 import { RouteProgressBar } from './components/RouteProgressBar';
 import { InAppBrowserBlocker } from './components/InAppBrowserBlocker';
 
-// Dashboard
-import { Overview } from './features/dashboard/pages/Overview';
-import { MyCards as MyCardsDashboard } from './features/dashboard/pages/MyCards';
-import { CreateCard } from './features/dashboard/pages/CreateCard';
-import { Wishes } from './features/dashboard/pages/Wishes';
-import { RSVP } from './features/dashboard/pages/RSVP';
-import { ReceivedGifts } from './features/dashboard/pages/ReceivedGifts';
-import { AccountProfile } from './features/dashboard/pages/AccountProfile';
-import { MyPlan } from './features/dashboard/pages/MyPlan';
-import { PaymentQR } from './features/dashboard/pages/Paymentqr';
-import { Feedback } from './features/dashboard/pages/Feedback';
-
-// Admin
-import { AdminLayout } from './features/admin/layout/AdminLayout';
-import { DashboardPage } from './features/admin/pages/DashboardPage';
-import { UsersListPage } from './features/admin/pages/UsersListPage';
-import { CardsListPage } from './features/admin/pages/CardsListPage';
-import { TemplatesListPage } from './features/admin/pages/TemplatesListPage';
-import { PlansPage } from './features/admin/pages/PlansPage';
-import { LibraryElementsPage } from './features/admin/pages/LibraryElementsPage';
-import { TemplateCategoriesPage } from './features/admin/pages/TemplateCategoriesPage';
-import { ModerationPage } from './features/admin/pages/ModerationPage';
-import Templates from './pages/Templates/Templates';
-import { Reviews } from './pages/Reviews/Reviews';
-import { Contact } from './pages/Contact/Contact';
-import { PublicViewPage } from './pages/PublicViewPage/PublicViewPage';
-import { TemplatesDashboard } from './features/dashboard/pages/TemplatesDashboard';
-
+const EditorPage = lazy(() => import('./features/editor/page/EditorPage').then(module => ({ default: module.EditorPage })));
+const LandingPage = lazy(() => import('./pages/LandingPage/LandingPage'));
+const LoginPage = lazy(() => import('./features/auth/pages/LoginPage'));
+const SignupPage = lazy(() => import('./features/auth/pages/SignupPage'));
+const ResetPasswordPage = lazy(() => import('./features/auth/pages/ResetPasswordPage'));
+const MyCardsDashboard = lazy(() => import('./features/dashboard/pages/MyCards').then(module => ({ default: module.MyCards })));
+const MyCardsPage = lazy(() => import('./pages/MyCardsPage/MyCardsPage').then(module => ({ default: module.MyCardsPage })));
+const CardDetailPage = lazy(() => import('./pages/Dashboard/CardDetailPage/CardDetailPage'));
+const Overview = lazy(() => import('./features/dashboard/pages/Overview').then(module => ({ default: module.Overview })));
+const CreateCard = lazy(() => import('./features/dashboard/pages/CreateCard').then(module => ({ default: module.CreateCard })));
+const Wishes = lazy(() => import('./features/dashboard/pages/Wishes').then(module => ({ default: module.Wishes })));
+const RSVP = lazy(() => import('./features/dashboard/pages/RSVP').then(module => ({ default: module.RSVP })));
+const ReceivedGifts = lazy(() => import('./features/dashboard/pages/ReceivedGifts').then(module => ({ default: module.ReceivedGifts })));
+const AccountProfile = lazy(() => import('./features/dashboard/pages/AccountProfile').then(module => ({ default: module.AccountProfile })));
+const MyPlan = lazy(() => import('./features/dashboard/pages/MyPlan').then(module => ({ default: module.MyPlan })));
+const PaymentQR = lazy(() => import('./features/dashboard/pages/Paymentqr').then(module => ({ default: module.PaymentQR })));
+const Feedback = lazy(() => import('./features/dashboard/pages/Feedback').then(module => ({ default: module.Feedback })));
+const AdminLayout = lazy(() => import('./features/admin/layout/AdminLayout').then(module => ({ default: module.AdminLayout })));
+const DashboardPage = lazy(() => import('./features/admin/pages/DashboardPage').then(module => ({ default: module.DashboardPage })));
+const UsersListPage = lazy(() => import('./features/admin/pages/UsersListPage').then(module => ({ default: module.UsersListPage })));
+const CardsListPage = lazy(() => import('./features/admin/pages/CardsListPage').then(module => ({ default: module.CardsListPage })));
+const TemplatesListPage = lazy(() => import('./features/admin/pages/TemplatesListPage').then(module => ({ default: module.TemplatesListPage })));
+const PlansPage = lazy(() => import('./features/admin/pages/PlansPage').then(module => ({ default: module.PlansPage })));
+const LibraryElementsPage = lazy(() => import('./features/admin/pages/LibraryElementsPage').then(module => ({ default: module.LibraryElementsPage })));
+const TemplateCategoriesPage = lazy(() => import('./features/admin/pages/TemplateCategoriesPage').then(module => ({ default: module.TemplateCategoriesPage })));
+const ModerationPage = lazy(() => import('./features/admin/pages/ModerationPage').then(module => ({ default: module.ModerationPage })));
+const Templates = lazy(() => import('./pages/Templates/Templates'));
+const Reviews = lazy(() => import('./pages/Reviews/Reviews').then(module => ({ default: module.Reviews })));
+const Contact = lazy(() => import('./pages/Contact/Contact').then(module => ({ default: module.Contact })));
+const PublicViewPage = lazy(() => import('./pages/PublicViewPage/PublicViewPage').then(module => ({ default: module.PublicViewPage })));
+const TemplatesDashboard = lazy(() => import('./features/dashboard/pages/TemplatesDashboard').then(module => ({ default: module.TemplatesDashboard })));
 
 /** Redirect /share/:slug → /view/:slug (fallback khi Vercel rewrite không xử lý) */
 function ShareRedirect() {
@@ -67,6 +65,7 @@ function App() {
       <InAppBrowserBlocker>
       <Toaster richColors position="top-center" />
       <RouteProgressBar />
+      <Suspense fallback={<LoadingScreen />}>
       <PageTransition>
         <Routes>
           {/* Public routes */}
@@ -112,7 +111,6 @@ function App() {
             <Route path="moderation" element={<ModerationPage />} />
           </Route>
 
-
           {/* Public wedding card viewer - no auth required */}
           <Route path="/view/:slug" element={<PublicViewPage />} />
           <Route path="/view-template/:slug" element={<PublicViewPage isTemplate />} />
@@ -123,6 +121,7 @@ function App() {
           <Route path="*" element={<Navigate to="/home" replace />} />
         </Routes>
       </PageTransition>
+      </Suspense>
       </InAppBrowserBlocker>
     </BrowserRouter>
   );

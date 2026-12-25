@@ -44,42 +44,59 @@ import { adminApi } from '../../admin/api/adminApi';
 import { toast } from 'sonner';
 
 const AUTO_SAVE_LABELS: Record<string, { label: string; color: string; pulse: boolean }> = {
+  dirty: { label: 'Chưa lưu', color: '#f59e0b', pulse: false },
   idle: { label: 'Sẵn sàng', color: '#9ca3af', pulse: false },
   saving: { label: 'Đang lưu...', color: '#f59e0b', pulse: true },
   saved: { label: 'Đã lưu', color: '#10b981', pulse: false },
+  rejected: { label: 'Không thể lưu thay đổi', color: '#ef4444', pulse: false },
+  tooLarge: { label: 'Quá dung lượng, hãy giảm ảnh', color: '#ef4444', pulse: false },
   error: { label: 'Lỗi lưu!', color: '#ef4444', pulse: false },
 };
 
 export function Header() {
   const [showPreview, setShowPreview] = useState(false);
   const [showPublish, setShowPublish] = useState(false);
-  const { undo, redo, historyIndex, history, autoSaveStatus, saveCanvasNow, saveTemplateNow, cardId, templateId, editorMode } = useEditorStore();
+  const [preparing, setPreparing] = useState(false);
+  const { undo, redo, saveNow } = useEditorStore.getState();
+  const autoSaveStatus = useEditorStore(state => state.autoSaveStatus);
+  const templateId = useEditorStore(state => state.templateId);
+  const editorMode = useEditorStore(state => state.editorMode);
+  const uploading = useEditorStore(state => state.pendingUploads > 0);
   const { user } = useAuthStore();
   const navigate = useNavigate();
 
-  const canUndo = historyIndex > 0;
-  const canRedo = historyIndex < history.length - 1;
+  const canUndo = useEditorStore(state => state.historyIndex > 0);
+  const canRedo = useEditorStore(state => state.historyIndex < state.history.length - 1);
 
   const statusInfo = AUTO_SAVE_LABELS[autoSaveStatus] ?? AUTO_SAVE_LABELS.idle;
 
-  const handlePublishClick = async () => {
+  const publish = async () => {
     if (editorMode === 'template') {
       if (!templateId) return;
       if (!window.confirm('Bạn có chắc muốn phát hành template này? Khách hàng sẽ có thể nhìn thấy và sử dụng template này trên thư viện.')) return;
       
       try {
-        await saveTemplateNow();
+        if (!await saveNow(true)) return;
         await adminApi.updateTemplateStatus(templateId, 'published');
         toast.success('Đã xuất bản template thành công!');
       } catch (err) {
         toast.error('Lỗi khi xuất bản template');
       }
     } else {
-      setShowPublish(true);
+      if (await saveNow(true)) setShowPublish(true);
     }
   };
 
-  const handleLogoClick = () => {
+  const handlePublishClick = async () => {
+    if (preparing) return;
+    setPreparing(true);
+    try { await publish(); }
+    finally { setPreparing(false); }
+  };
+
+  const handleLogoClick = async () => {
+    if (uploading) return toast.info('Vui lòng đợi tải ảnh xong.');
+    if (!await saveNow()) return;
     if (user?.role === 'admin') {
       navigate('/admin');
       return;
@@ -124,7 +141,7 @@ export function Header() {
       </div>
 
       {/* Center: Auto-save status */}
-      <div className="header-status">
+      <div className="header-status" data-status={autoSaveStatus}>
         {/* Dot / Spinner indicator */}
         {autoSaveStatus === 'saving' ? (
           <span className="header-status-spinner" />
@@ -139,15 +156,15 @@ export function Header() {
         )}
 
         {/* Label */}
-        <span style={{ color: statusInfo.color, fontSize: 12, fontWeight: 500, transition: 'color 0.3s' }}>
-          {statusInfo.label}
+        <span role="status" className="save-label" style={{ color: 'white', fontSize: 12, fontWeight: 500, transition: 'color 0.3s' }}>
+          {uploading ? 'Đang tải ảnh...' : statusInfo.label}
         </span>
 
         {/* "Lưu ngay" button - luôn hiện cho card (nếu chưa có cardId sẽ tạo mới khi bấm), hoặc hiện cho template nếu có templateId */}
         {(editorMode === 'card' || templateId) && autoSaveStatus !== 'saving' && (
           <button
-            onClick={editorMode === 'template' ? saveTemplateNow : saveCanvasNow}
-            title="Lưu ngay (Ctrl+S)"
+            onClick={() => void saveNow(true)}
+            aria-label="Lưu ngay" disabled={uploading} title="Lưu ngay (Ctrl+S)"
             style={{
               marginLeft: 4,
               display: 'flex',
@@ -167,21 +184,21 @@ export function Header() {
             onMouseLeave={e => { (e.currentTarget as HTMLButtonElement).style.background = 'rgba(255,255,255,0.1)'; }}
           >
             <SaveIcon />
-            Lưu ngay
+            <span>Lưu ngay</span>
           </button>
         )}
       </div>
 
       {/* Right: Actions */}
       <div className="header-actions">
-        <button id="btn-preview" className="header-btn header-btn-ghost" onClick={() => setShowPreview(true)}>
+        <button id="btn-preview" aria-label="Xem trước" disabled={preparing} className="header-btn header-btn-ghost" onClick={() => setShowPreview(true)}>
           <PreviewIcon />
           Xem trước
         </button>
         <div className="header-divider" />
-        <button id="btn-publish" className="header-btn header-btn-publish" onClick={handlePublishClick}>
+        <button id="btn-publish" aria-label="Xuất bản" disabled={preparing || uploading} aria-busy={preparing} className="header-btn header-btn-publish" onClick={handlePublishClick}>
           <PublishIcon />
-          Xuất bản
+          {preparing ? 'Đang lưu…' : 'Xuất bản'}
         </button>
         <div className="header-divider" />
         <div className="header-avatar" title="Hồ sơ người dùng" style={{ overflow: 'hidden' }}>
@@ -193,8 +210,8 @@ export function Header() {
         </div>
       </div>
 
-      <PreviewModal isOpen={showPreview} onClose={() => setShowPreview(false)} />
-      <PublishModal isOpen={showPublish} onClose={() => setShowPublish(false)} />
+      {showPreview && <PreviewModal isOpen onClose={() => setShowPreview(false)} />}
+      {showPublish && <PublishModal isOpen onClose={() => setShowPublish(false)} />}
     </header>
   );
 }

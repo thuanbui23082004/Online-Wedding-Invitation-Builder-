@@ -1,3 +1,4 @@
+import { EditorDialog } from '../EditorDialog';
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useAuthStore } from '../../../../store/authStore';
@@ -93,7 +94,7 @@ export function FontPickerModal({ isOpen, onClose, onSelect, currentFont }: Font
   };
 
   return createPortal(
-    <div style={overlayStyle}>
+    <EditorDialog label="Chọn phông chữ" style={overlayStyle} onClose={onClose}>
       <div style={modalStyle}>
         <div style={headerStyle}>
           <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 600 }}>Chọn Phông Chữ</h3>
@@ -199,7 +200,7 @@ export function FontPickerModal({ isOpen, onClose, onSelect, currentFont }: Font
           </div>
         </div>
       </div>
-    </div>,
+    </EditorDialog>,
     document.body
   );
 }
