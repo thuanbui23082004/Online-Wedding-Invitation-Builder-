@@ -9,15 +9,15 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
-import {
-  ApiTags,
-  ApiBearerAuth,
-  ApiOperation,
-} from '@nestjs/swagger';
+import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { Request } from 'express';
 
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import { RsvpsService } from './rsvps.service';
+import {
+  RsvpsService,
+  type GuestResponse,
+  type SubmitRsvpDto,
+} from './rsvps.service';
 
 interface AuthRequest extends Request {
   user: { id: string; email: string };
@@ -32,11 +32,22 @@ export class RsvpsController {
   // ROUTE PUBLIC — không cần JwtAuthGuard
   // ==========================================================================
 
+  @Post('public/:cardId/response')
+  @ApiOperation({
+    summary: 'Lưu lời chúc và phản hồi tham dự trong cùng giao dịch',
+  })
+  respond(
+    @Param('cardId', ParseUUIDPipe) cardId: string,
+    @Body() data: GuestResponse,
+  ) {
+    return this.rsvpsService.respond(cardId, data);
+  }
+
   @Post('public/:cardId')
   @ApiOperation({ summary: 'Gửi phản hồi tham dự (RSVP) công khai' })
   submitRsvp(
     @Param('cardId', ParseUUIDPipe) cardId: string,
-    @Body() data: any,
+    @Body() data: SubmitRsvpDto,
   ) {
     return this.rsvpsService.submitRsvp(cardId, data);
   }

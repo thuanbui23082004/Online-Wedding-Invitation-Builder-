@@ -1,174 +1,43 @@
-/* ============================================================
-   FILMSTRIP & AI COLOR PANEL STYLES
-   ============================================================ */
-
-/* ── Filmstrip ────────────────────────────────────────────── */
 .editor-filmstrip {
-  height: var(--ed-filmstrip-h);
   background: var(--ed-bg-toolbar);
   border-top: 1px solid var(--ed-border);
   display: flex;
   align-items: center;
-  padding: 0 12px;
-  gap: 0;
-  flex-shrink: 0;
-  overflow: hidden;
-  position: relative;
-}
-
-.filmstrip-label {
-  font-size: 10px;
-  font-weight: 600;
-  color: var(--ed-text-muted);
-  white-space: nowrap;
-  margin-right: 10px;
-  letter-spacing: 0.5px;
-  text-transform: uppercase;
-  flex-shrink: 0;
-}
-
-.filmstrip-scroll {
-  display: flex;
-  gap: 8px;
-  overflow-x: auto;
-  padding: 8px 0;
-  flex: 1;
-  scroll-behavior: smooth;
-  -ms-overflow-style: none;
-  scrollbar-width: none;
-}
-.filmstrip-scroll::-webkit-scrollbar {
-  display: none;
-}
-
-/* ── Filmstrip Item ───────────────────────────────────────── */
-.filmstrip-item {
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
+  justify-content: center;
+  padding: 6px;
   gap: 4px;
-  cursor: pointer;
-  position: relative;
+  flex-shrink: 0;
 }
 
-.filmstrip-thumb {
-  width: 52px;
-  height: 68px;
-  border-radius: var(--ed-radius-sm);
-  border: 2px solid var(--ed-border);
-  overflow: hidden;
-  background: #f8f8fa;
-  display: flex;
+.editor-filmstrip button, .filmstrip-show {
+  display: inline-flex;
+  padding: 0 clamp(6px, 2vw, 16px);
+  min-height: 40px;
   align-items: center;
   justify-content: center;
-  transition: all var(--ed-transition);
-  position: relative;
-}
-
-.filmstrip-item:hover .filmstrip-thumb {
-  border-color: var(--ed-accent);
-  box-shadow: 0 2px 8px rgba(124, 58, 237, 0.2);
-}
-
-.filmstrip-item.active .filmstrip-thumb {
-  border-color: var(--ed-accent);
-  box-shadow: 0 0 0 2px var(--ed-accent-light), 0 2px 8px rgba(124, 58, 237, 0.3);
-}
-
-.filmstrip-thumb-bg {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-
-/* Mini canvas preview inside thumbnail */
-.filmstrip-thumb-preview {
-  width: 100%;
-  height: 100%;
-  background: #fff;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 8px;
-  color: var(--ed-text-muted);
-  position: relative;
-  overflow: hidden;
-}
-
-/* Grid pattern inside thumbnail */
-.filmstrip-thumb-preview::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background-image:
-    linear-gradient(rgba(124, 58, 237, 0.06) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(124, 58, 237, 0.06) 1px, transparent 1px);
-  background-size: 6px 6px;
-}
-
-.filmstrip-page-num {
-  font-size: 9px;
-  color: var(--ed-text-muted);
-  font-weight: 500;
-}
-
-.filmstrip-item.active .filmstrip-page-num {
-  color: var(--ed-accent);
+  gap: 6px;
   font-weight: 600;
-}
-
-/* ── Add Page Button ─────────────────────────────────────── */
-.filmstrip-add-btn {
-  flex-shrink: 0;
-  width: 52px;
-  height: 68px;
-  border-radius: var(--ed-radius-sm);
-  border: 2px dashed var(--ed-border);
-  background: transparent;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--ed-text-muted);
+  font-size: 13px;
+  color: #475569;
+  border: 1px solid transparent;
+  border-radius: 10px;
   cursor: pointer;
-  transition: all var(--ed-transition);
-  margin-top: -22px; /* align with thumbs */
+  white-space: nowrap;
 }
-.filmstrip-add-btn:hover {
-  border-color: var(--ed-accent);
-  color: var(--ed-accent);
-  background: var(--ed-accent-light);
+.editor-filmstrip button:hover { background: var(--ed-bg-hover); }
+.editor-filmstrip button[aria-pressed=true] {
+  border-color: #fda4af;
+  color: #9f1239;
+  background: #fff1f2;
 }
-.filmstrip-add-btn svg {
-  width: 18px;
-  height: 18px;
-}
-
-/* ── Filmstrip Nav Buttons ───────────────────────────────── */
-.filmstrip-nav-btn {
-  flex-shrink: 0;
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  background: var(--ed-bg-panel);
-  border: 1px solid var(--ed-border);
-  color: var(--ed-text-secondary);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
+.editor-filmstrip .filmstrip-hide { width: 40px; padding: 0; }
+.filmstrip-show {
+  position: absolute;
+  bottom: 10px;
+  left: 10px;
+  background: #fff;
+  border-color: var(--ed-border);
   box-shadow: var(--ed-shadow-sm);
-  transition: all var(--ed-transition);
-}
-.filmstrip-nav-btn:hover {
-  background: var(--ed-accent-light);
-  border-color: var(--ed-accent);
-  color: var(--ed-accent);
-}
-.filmstrip-nav-btn svg {
-  width: 12px;
-  height: 12px;
 }
 
 /* ============================================================

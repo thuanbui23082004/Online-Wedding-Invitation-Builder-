@@ -1,3 +1,4 @@
+import { watchEditorKeys } from './editorKeys';
 // ============================================================
 // EDITOR PAGE - Main editor layout assembler
 // ============================================================
@@ -12,35 +13,84 @@ import { ImageCropModal } from '../components/ImageCropModal';
 import { AIRemoveBgModal } from '../components/AIModals/AIRemoveBgModal';
 import { AIExpandModal } from '../components/AIModals/AIExpandModal';
 import { AIRemoveObjectModal } from '../components/AIModals/AIRemoveObjectModal';
-import LoadingPage from '../../../pages/Loading/Loadingpage';
+import { LoadingScreen } from '../../../pages/Loading/Loadingpage';
 import { LinhAIWidget } from '../../linh-ai/components/LinhAIWidget';
 
+import { useShallow } from 'zustand/react/shallow';
+import { sameCanvas } from '../store/canvasPatch';
 import { useEffect, useState } from 'react';
 import { useSearchParams, useNavigate, useLocation } from 'react-router-dom';
 import { useEditorStore } from '../store/editorStore';
 import { useAuthStore } from '../../../store/authStore';
 import { assetsApi } from '../../../api/assetsApi';
 import type { Asset } from '../../../api/assetsApi';
-import { SlidersHorizontal, ChevronUp, ChevronDown } from 'lucide-react';
-const AUTO_SAVE_INTERVAL_MS = 30_000; // 30 seconds
+import { SlidersHorizontal } from 'lucide-react';
+const SAVE_DELAY = 4000;
+const MAX_DELAY = 30000;
+
+function watchEdits() {
+  let timer: number | undefined;
+  let deadline: number | undefined;
+  const clear = () => {
+    window.clearTimeout(timer);
+    window.clearTimeout(deadline);
+    timer = deadline = undefined;
+  };
+  const flush = () => {
+    clear();
+    const state = useEditorStore.getState();
+    if (state.hasUnsavedChanges()) void state.saveNow();
+  };
+  const unsubscribe = useEditorStore.subscribe((state, previous) => {
+    if (state.isLoadingEditor || state.loadFailed || previous.isLoadingEditor) {
+      clear();
+      return;
+    }
+    if (state.autoSaveStatus === 'saved' && previous.autoSaveStatus !== 'saved') clear();
+    if (state.autoSaveStatus === 'error' && previous.autoSaveStatus !== 'error') {
+      clear();
+      timer = window.setTimeout(flush, MAX_DELAY);
+    }
+    if (sameCanvas(state, previous)) return;
+    if (!state.hasUnsavedChanges()) {
+      clear();
+      if (state.autoSaveStatus !== 'saving') useEditorStore.setState({ autoSaveStatus: 'idle' });
+      return;
+    }
+    if (state.autoSaveStatus !== 'saving' && state.autoSaveStatus !== 'dirty') {
+      useEditorStore.setState({ autoSaveStatus: 'dirty' });
+    }
+    window.clearTimeout(timer);
+    timer = window.setTimeout(flush, SAVE_DELAY);
+    deadline ??= window.setTimeout(flush, MAX_DELAY);
+  });
+  const onHide = () => { if (document.hidden) flush(); };
+  const onLeave = (event: BeforeUnloadEvent) => {
+    if (useEditorStore.getState().hasUnsavedChanges() || useEditorStore.getState().pendingUploads) {
+      flush();
+      event.preventDefault();
+      event.returnValue = true;
+    }
+  };
+  document.addEventListener('visibilitychange', onHide);
+  window.addEventListener('beforeunload', onLeave);
+  window.addEventListener('online', flush);
+  return () => {
+    unsubscribe();
+    document.removeEventListener('visibilitychange', onHide);
+    window.removeEventListener('beforeunload', onLeave);
+    window.removeEventListener('online', flush);
+    flush();
+  };
+}
 
 export function EditorPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const { user, isInitialized } = useAuthStore();
-  const {
-    selectedElement,
-    deleteElement,
-    duplicateElement,
-    saveCanvasNow,
-    loadCardData,
-    loadTemplateData,
-    saveTemplateNow,
-    cardId,
-    templateId,
-    editorMode,
-    isLoadingEditor,
-  } = useEditorStore();
+  const { cardId, templateId, isLoadingEditor, loadFailed, cropElementId, aiModalState } =
+    useEditorStore(useShallow(({ cardId, templateId, isLoadingEditor, loadFailed, cropElementId, aiModalState }) =>
+      ({ cardId, templateId, isLoadingEditor, loadFailed, cropElementId, aiModalState })));
 
   const [searchParams] = useSearchParams();
   const cardIdParam = searchParams.get('id');
@@ -48,87 +98,44 @@ export function EditorPage() {
 
   // Ngăn chặn giật (flicker) bằng cách kiểm tra xem dữ liệu trong store đã khớp với URL chưa
   const isDataMismatch =
-    (cardIdParam && cardIdParam !== cardId) ||
-    (templateIdParam && templateIdParam !== templateId);
-  const showLoading = isLoadingEditor || isDataMismatch;
+    (location.pathname === '/design/template' ? templateIdParam !== templateId : !!cardIdParam && cardIdParam !== cardId);
+  const showLoading = !isInitialized || !user || isLoadingEditor || isDataMismatch;
   const [isRightPanelOpen, setIsRightPanelOpen] = useState(true);
-  const [isFilmstripOpen, setIsFilmstripOpen] = useState(true);
-  // ── Load dữ liệu từ URL params ───────────────────────────
+  const [isMobile, setIsMobile] = useState(() => window.innerWidth <= 768);
   useEffect(() => {
-    if (isInitialized) {
-      if (!user) {
-        navigate('/login', { replace: true });
-        return;
-      } else if (user.role === 'admin' && !location.pathname.includes('/design/template')) {
-        navigate('/login', { replace: true });
-        return;
-      }
+    const breakpoint = window.matchMedia('(max-width: 768px)');
+    const update = () => setIsMobile(breakpoint.matches);
+    breakpoint.addEventListener('change', update);
+    return () => breakpoint.removeEventListener('change', update);
+  }, []);
 
-      if (templateIdParam) {
-        // Chế độ thiết kế template (admin)
-        if (templateId !== templateIdParam) {
-          loadTemplateData(templateIdParam);
-        }
-      } else if (cardIdParam) {
-        // Chế độ thiết kế card (user)
-        if (cardId !== cardIdParam) {
-          loadCardData(cardIdParam);
-        }
-      }
+  const userId = user?.id;
+  const role = user?.role;
+  useEffect(() => {
+    if (!isInitialized) return;
+    const isTemplate = location.pathname === '/design/template';
+    if (!userId || (role === 'admin') !== isTemplate) {
+      navigate('/login', { replace: true });
+      return;
     }
-  }, [isInitialized, user, searchParams, cardId, templateId, loadTemplateData, loadCardData, cardIdParam, templateIdParam]);
-
-  // ── Auto-save mỗi 30s ────────────────────────────────────
-  useEffect(() => {
-    if (editorMode === 'template') {
-      if (!templateId) return;
-      const timer = setInterval(() => saveTemplateNow(), AUTO_SAVE_INTERVAL_MS);
-      return () => clearInterval(timer);
+    const state = useEditorStore.getState();
+    if (isTemplate) {
+      if (!templateIdParam) {
+        navigate('/admin', { replace: true });
+        return;
+      }
+      if (!state.isLoadingEditor || state.templateId !== templateIdParam) void state.loadTemplateData(templateIdParam);
+    } else if (cardIdParam) {
+      if (!state.isLoadingEditor || state.cardId !== cardIdParam) void state.loadCardData(cardIdParam);
     } else {
-      const timer = setInterval(() => saveCanvasNow(), AUTO_SAVE_INTERVAL_MS);
-      return () => clearInterval(timer);
+      state.resetEditorToBlank();
     }
-  }, [cardId, templateId, editorMode, saveTemplateNow, saveCanvasNow]);
+    return watchEdits();
+  }, [isInitialized, userId, role, navigate, location.pathname, cardIdParam, templateIdParam]);
 
-  // ── Keyboard shortcuts ────────────────────────────────────
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      // Ignore if user is typing in an input or textarea
-      const target = e.target as HTMLElement;
-      if (
-        target.tagName === 'INPUT' ||
-        target.tagName === 'TEXTAREA' ||
-        target.isContentEditable
-      ) {
-        return;
-      }
-
-      if (!selectedElement) return;
-
-      if (e.key === 'Delete' || e.key === 'Backspace') {
-        deleteElement(selectedElement.id);
-      }
-
-      // Allow Ctrl+C or Ctrl+D (or Cmd) to duplicate
-      if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'c' || e.key.toLowerCase() === 'd')) {
-        e.preventDefault();
-        duplicateElement(selectedElement.id);
-      }
-
-      // Ctrl+S → save ngay lập tức
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        if (editorMode === 'template') {
-          saveTemplateNow();
-        } else {
-          saveCanvasNow();
-        }
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedElement, deleteElement, duplicateElement, saveCanvasNow, saveTemplateNow, editorMode]);
+    if (!showLoading && !loadFailed) return watchEditorKeys();
+  }, [showLoading, loadFailed, cardIdParam, templateIdParam]);
 
   // ── Inject Custom Fonts ────────────────────────────────────
   const [fontsData, setFontsData] = useState<{ systemFonts: Asset[], myFonts: Asset[] }>({ systemFonts: [], myFonts: [] });
@@ -167,57 +174,31 @@ export function EditorPage() {
   return (
     <div className={styles['editor-root']}>
       {/* ── Header ──────────────────────── */}
-      <Header />
+      {!showLoading && !loadFailed && <Header />}
 
       {/* ── Main Body ───────────────────── */}
       <div className={styles['editor-body']}>
-        {showLoading ? (
+        {loadFailed && !showLoading ? (
+          <div role="alert" style={{ margin: 'auto', textAlign: 'center' }}>
+            <p>Không tải được thiết kế. Đã tạm dừng tự động lưu.</p>
+            <button onClick={() => window.location.reload()}>Thử lại</button>
+          </div>
+        ) : showLoading ? (
           <div style={{ flex: 1 }}>
-            <LoadingPage message="Đang tải dữ liệu..." />
+            <LoadingScreen />
           </div>
         ) : (
           <>
             {/* Left Toolbar */}
-            <LeftToolbar />
+            <LeftToolbar isMobile={isMobile} />
 
             {/* Center: Canvas + Filmstrip */}
-            <div style={{ display: 'flex', flexDirection: 'column', flex: 1, overflow: 'hidden', position: 'relative' }}>              <MainCanvas />
-              {/* Toggle pages button */}
-              <div style={{
-                position: 'absolute',
-                bottom: isFilmstripOpen ? '90px' : '16px',
-                left: '24px',
-                zIndex: 100,
-                display: 'flex',
-                gap: '8px'
-              }}>
-                <button
-                  onClick={() => setIsFilmstripOpen(!isFilmstripOpen)}
-                  style={{
-                    padding: '8px 12px',
-                    borderRadius: '8px',
-                    background: '#ffffff',
-                    border: '1px solid #e2e8f0',
-                    boxShadow: '0 2px 8px rgba(0,0,0,0.06)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                    cursor: 'pointer',
-                    fontSize: '12px',
-                    fontWeight: 600,
-                    color: '#64748b',
-                  }}
-                  title={isFilmstripOpen ? "Ẩn danh sách trang" : "Hiển thị danh sách trang"}
-                >
-                  {isFilmstripOpen ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
-                  <span>{isFilmstripOpen ? "Ẩn trang" : "Hiện trang"}</span>
-                </button>
-              </div>
-
-              {isFilmstripOpen && <Filmstrip />}
+            <div style={{ display: 'flex', flexDirection: 'column', flex: 1, overflow: 'hidden', position: 'relative' }}>
+              <MainCanvas />
+              <Filmstrip />
 
               {/* Floating button to open Right Panel when closed (desktop only) */}
-              {!isRightPanelOpen && (
+              {!isMobile && !isRightPanelOpen && (
                 <button
                   className="editor-expand-right-btn"
                   onClick={() => setIsRightPanelOpen(true)}
@@ -230,7 +211,7 @@ export function EditorPage() {
             </div>
 
             {/* Right Properties Panel */}
-            {isRightPanelOpen && (
+            {!isMobile && isRightPanelOpen && (
               <RightPanel onCollapse={() => setIsRightPanelOpen(false)} />
             )}
           </>
@@ -238,10 +219,10 @@ export function EditorPage() {
       </div>
 
       {/* ── Modals ───────────────────────── */}
-      <ImageCropModal />
-      <AIRemoveBgModal />
-      <AIExpandModal />
-      <AIRemoveObjectModal />
+      {cropElementId && <ImageCropModal />}
+      {aiModalState?.type === 'remove-bg' && <AIRemoveBgModal />}
+      {aiModalState?.type === 'expand' && <AIExpandModal />}
+      {aiModalState?.type === 'remove-object' && <AIRemoveObjectModal />}
 
       {/* ── DearLove AI Chatbot ──────────────── */}
       <LinhAIWidget />

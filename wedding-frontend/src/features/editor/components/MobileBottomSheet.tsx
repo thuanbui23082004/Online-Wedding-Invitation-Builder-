@@ -1,4 +1,5 @@
-﻿// ============================================================
+import { EditorDialog } from './EditorDialog';
+// ============================================================
 // MOBILE BOTTOM SHEET — Reusable drag-up panel for mobile editor
 // ============================================================
 
@@ -25,25 +26,16 @@ export function MobileBottomSheet({
 }: MobileBottomSheetProps) {
   const sheetRef = useRef<HTMLDivElement>(null);
 
-  const handleBackdropClick = (e: React.MouseEvent) => {
-    if (e.target === e.currentTarget) onClose();
-  };
-
   useEffect(() => {
-    if (isOpen) {
-      document.body.style.overflow = 'hidden';
-    } else {
-      document.body.style.overflow = '';
-    }
-    return () => { document.body.style.overflow = ''; };
+    if (!isOpen) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => { document.body.style.overflow = previous; };
   }, [isOpen]);
 
   if (!isOpen) return null;
-
   return (
-    <div
-      className="mbs-backdrop"
-      onClick={handleBackdropClick}
+    <EditorDialog className="mbs-backdrop" label={title || 'Thuộc tính'} onClose={onClose}
       style={{
         position: 'fixed',
         inset: 0,
@@ -89,9 +81,9 @@ export function MobileBottomSheet({
             {title}
           </div>
           <button
-            onClick={onClose}
+            aria-label="Đóng thuộc tính" onClick={onClose}
             style={{
-              width: 32, height: 32,
+              width: 40, height: 40,
               borderRadius: '50%',
               background: '#f1f5f9',
               border: 'none',
@@ -117,6 +109,6 @@ export function MobileBottomSheet({
           to   { transform: translateY(0);    opacity: 1; }
         }
       `}</style>
-    </div>
+    </EditorDialog>
   );
 }

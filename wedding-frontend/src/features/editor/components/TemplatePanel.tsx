@@ -1,3 +1,4 @@
+import { useEditorStore } from '../store/editorStore';
 import { useState, useEffect, useRef, useCallback } from 'react';
 
 import { templatesApi, type TemplateItem } from '../../../api/templatesApi';
@@ -122,7 +123,11 @@ export function TemplatePanel({ onClose }: TemplatePanelProps) {
     try {
       setIsApplying(true);
 
-      // Tạo thiệp mới từ template (không cần save canvas hiện tại — đã auto-save mỗi 30s)
+      if (useEditorStore.getState().pendingUploads) {
+        toast.info('Vui lòng đợi tải ảnh xong.');
+        return;
+      }
+      if (!await useEditorStore.getState().saveNow()) return;
       const newCard = await cardsApi.createCard({
         title: `Thiệp từ mẫu ${template.name}`,
         templateId: template.id

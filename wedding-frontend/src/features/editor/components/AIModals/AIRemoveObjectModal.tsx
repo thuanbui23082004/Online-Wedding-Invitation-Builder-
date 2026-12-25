@@ -7,7 +7,7 @@ import { Paintbrush, X, Sparkles } from 'lucide-react';
 import '../../styles/AIModals.css';
 
 export function AIRemoveObjectModal() {
-  const { aiModalState, setAiModalState, elements, updateImageProp, pushHistory } = useEditorStore();
+  const { aiModalState, setAiModalState, elements, applyAIImage } = useEditorStore();
   const [isProcessing, setIsProcessing] = useState(false);
   const [resultImg, setResultImg] = useState<string | null>(null);
   const [brushSize, setBrushSize] = useState(20);
@@ -161,12 +161,14 @@ export function AIRemoveObjectModal() {
     }
   };
 
-  const handleApply = () => {
-    if (resultImg) {
-      updateImageProp(element.id, 'src', resultImg);
-      pushHistory();
+  const handleApply = async () => {
+    if (!resultImg || isProcessing) return;
+    setIsProcessing(true);
+    try {
+      await applyAIImage(resultImg);
+    } finally {
+      setIsProcessing(false);
     }
-    handleClose();
   };
 
   const handleReset = () => {

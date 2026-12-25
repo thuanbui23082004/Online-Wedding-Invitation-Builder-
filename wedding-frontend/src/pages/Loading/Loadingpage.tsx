@@ -53,7 +53,10 @@ export default function LoadingPage({ message = "Đang tải dữ liệu ..." }:
     return () => window.clearTimeout(timer);
   }, [navigate, explicitNext, user, isInitialized]);
 
-  const pageMessage = searchParams.get("message") || message;
+  return <LoadingScreen message={searchParams.get("message") || message} />;
+}
+
+export function LoadingScreen({ message: pageMessage = "Đang tải dữ liệu..." }: LoadingPageProps) {
 
   return (
     <div className="min-h-screen bg-zinc-50 flex flex-col items-center justify-center p-6 select-none font-poppins">

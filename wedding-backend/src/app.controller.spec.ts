@@ -5,11 +5,11 @@ import { CardsService } from './cards/cards.service';
 
 describe('AppController', () => {
   let appController: AppController;
-  let cardsService: { getPublicCardBySlug: jest.Mock };
+  let cardsService: { getShareMetadata: jest.Mock };
 
   beforeEach(async () => {
     cardsService = {
-      getPublicCardBySlug: jest.fn(),
+      getShareMetadata: jest.fn(),
     };
 
     const app: TestingModule = await Test.createTestingModule({
@@ -34,16 +34,17 @@ describe('AppController', () => {
 
   describe('share/:slug', () => {
     it('should return OG HTML for a card', async () => {
-      cardsService.getPublicCardBySlug.mockResolvedValue({
+      cardsService.getShareMetadata.mockResolvedValue({
         title: 'Lễ Thành Hôn',
         thumbnailUrl: 'https://example.com/thumb.jpg',
-        settings: { description: 'Mời bạn đến chung vui' },
+        description: 'Mời bạn đến chung vui',
+        coverImage: null,
       });
 
       const html = await appController.getShareOg('my-slug');
       expect(html).toContain('Lễ Thành Hôn');
       expect(html).toContain('https://example.com/thumb.jpg');
-      expect(cardsService.getPublicCardBySlug).toHaveBeenCalledWith('my-slug');
+      expect(cardsService.getShareMetadata).toHaveBeenCalledWith('my-slug');
     });
   });
 });

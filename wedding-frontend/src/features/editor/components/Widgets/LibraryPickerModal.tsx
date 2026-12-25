@@ -1,3 +1,4 @@
+import { EditorDialog } from '../EditorDialog';
 import React, { useState, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { X, Search } from 'lucide-react';
@@ -36,7 +37,7 @@ export function LibraryPickerModal({ isOpen, onClose, onSelect }: LibraryPickerM
   if (!isOpen) return null;
 
   return createPortal(
-    <div style={{
+    <EditorDialog label="Chọn từ thư viện" onClose={onClose} style={{
       position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
       backgroundColor: 'rgba(0,0,0,0.5)', zIndex: 99999,
       display: 'flex', alignItems: 'center', justifyContent: 'center'
@@ -85,7 +86,7 @@ export function LibraryPickerModal({ isOpen, onClose, onSelect }: LibraryPickerM
           )}
         </div>
       </div>
-    </div>,
+    </EditorDialog>,
     document.body
   );
 }

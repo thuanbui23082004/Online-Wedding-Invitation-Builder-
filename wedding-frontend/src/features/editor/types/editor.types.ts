@@ -394,7 +394,6 @@ export interface CanvasElement {
   zIndex: number;
   rotation: number;        // degrees, 0 by default
   isLocked?: boolean;
-  isSelected?: boolean;
   textProps?: TextProperties;
   imageProps?: ImageProperties;
   shapeProps?: ShapeProperties;
@@ -416,14 +415,6 @@ export interface UploadedImage {
   thumbnailSrc?: string;
 }
 
-// ── Filmstrip / Page ──────────────────────────────────────
-export interface FilmstripItem {
-  id: string;
-  thumbnail: string;
-  label: string;
-  isActive: boolean;
-}
-
 // ── AI Color ──────────────────────────────────────────────
 export interface AIColor {
   id: string;
@@ -431,10 +422,10 @@ export interface AIColor {
   label: string;
 }
 
-export interface HistoryState {
-  elements: CanvasElement[];
-  canvasBackground: BackgroundProperties;
-}
+export type HistoryState = Pick<EditorState,
+  'elements' | 'canvasBackground' | 'music' | 'canvasWidth' | 'canvasHeight' |
+  'autoScroll' | 'autoScrollSpeed' | 'coverPageProps'
+>;
 
 // ── Editor State ──────────────────────────────────────────
 export interface EditorState {
@@ -449,7 +440,6 @@ export interface EditorState {
   canvasHeight: number;
   cropElementId: string | null;
   aiModalState: AIModalState | null;
-  filmstripItems: FilmstripItem[];
   aiColors: AIColor[];
   activeRightTab: 'settings' | 'effects';
   showAIColorPanel: boolean;
@@ -462,8 +452,9 @@ export interface EditorState {
   activeGlobalAnimationPreset: string | null;
   // Auto-save
   cardId: string | null;
-  autoSaveStatus: 'idle' | 'saving' | 'saved' | 'error';
-  lastSavedData: string | null;
+  autoSaveStatus: 'idle' | 'dirty' | 'saving' | 'saved' | 'error' | 'rejected' | 'tooLarge';
+  loadFailed: boolean;
+  pendingUploads: number;
   // Editor mode: 'card' for user cards, 'template' for admin templates
   editorMode: 'card' | 'template';
   templateId: string | null;

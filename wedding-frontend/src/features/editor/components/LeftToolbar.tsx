@@ -43,18 +43,6 @@ import { ChevronLeft, Circle, Square, Heart, Star, Image, Pencil, Wand2 } from '
 import { HugeiconsIcon } from '@hugeicons/react';
 import { BackgroundIcon as HugeBackgroundIcon, BounceLeftIcon, TextIcon as HugeTextIcon, LibraryIcon as HugeLibraryIcon } from '@hugeicons/core-free-icons';
 
-// ── Mobile detection hook ─────────────────────────────────
-function useIsMobile() {
-  const [isMobile, setIsMobile] = useState(() => window.innerWidth <= 768);
-  useEffect(() => {
-    const handler = () => setIsMobile(window.innerWidth <= 768);
-    window.addEventListener('resize', handler);
-    return () => window.removeEventListener('resize', handler);
-  }, []);
-  return isMobile;
-}
-
-
 // ── SVG Icons ─────────────────────────────────────────────
 const TextIcon = () => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -143,7 +131,8 @@ const PagesIcon = () => (
 
 // ── Image Upload Sub-Panel ────────────────────────────────
 function ImageUploadPanel({ onClose }: { onClose: () => void }) {
-  const { addImageElement, addUploadedImage, removeUploadedImage, uploadedImages, fetchUploadedAssets } = useEditorStore();
+  const { addImageElement, addUploadedImage, removeUploadedImage, fetchUploadedAssets } = useEditorStore.getState();
+  const uploadedImages = useEditorStore(state => state.uploadedImages);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
@@ -270,6 +259,7 @@ function ImageUploadPanel({ onClose }: { onClose: () => void }) {
                 }}
               >
                 <img
+                  loading="lazy" decoding="async"
                   src={img.thumbnailSrc ?? img.src}
                   alt={img.name}
                   className="lt-image-thumb"
@@ -358,9 +348,11 @@ const TOOLS: ToolConfig[] = [
 ];
 
 // ── Left Toolbar ───────────────────────────────────────────
-export function LeftToolbar() {
-  const { activeTool, setActiveTool, addTextElement, addShapeElement, addImageElementWithFrame, selectedElement, selectElement, activeRightTab, setActiveRightTab } = useEditorStore();
-  const isMobile = useIsMobile();
+export function LeftToolbar({ isMobile }: { isMobile: boolean }) {
+  const { setActiveTool, addTextElement, addShapeElement, addImageElementWithFrame, selectElement, setActiveRightTab } = useEditorStore.getState();
+  const selectedElement = useEditorStore(state => isMobile ? state.selectedElement : null);
+  const activeTool = useEditorStore(state => state.activeTool);
+  const activeRightTab = useEditorStore(state => state.activeRightTab);
   const [showImagePanel, setShowImagePanel] = useState(false);
   const [showShapePopup, setShowShapePopup] = useState(false);
   const [showMusicPanel, setShowMusicPanel] = useState(false);
@@ -384,6 +376,10 @@ export function LeftToolbar() {
   };
 
   const handleToolClick = (tool: ToolType) => {
+    // These tools edit the main invitation. Never add an invisible element behind the cover.
+    if (tool && ['text', 'tools', 'image', 'library', 'widgets', 'background', 'effects'].includes(tool)) {
+      useEditorStore.getState().setCurrentPage('main');
+    }
     if (tool === 'pages') {
       const next = activeTool === 'pages' ? !showPagesPanel : true;
       setActiveTool('pages');
@@ -596,13 +592,16 @@ export function LeftToolbar() {
               className="mobile-close-btn"
               onClick={() => { selectElement(null); setMobilePropSheet(null); }}
               title="Quay lại danh sách công cụ"
-              aria-label="Đóng"
+              aria-label="Bỏ chọn phần tử"
             >
               <ChevronLeft size={20} />
             </button>
 
             {selectedElement.type === 'text' && (
               <>
+                <button className="mobile-prop-btn" onClick={() => setMobilePropSheet('advanced')}>
+                  <TypeIcon /> Sửa chữ
+                </button>
                 <button className={`mobile-prop-btn ${mobilePropSheet === 'style' ? 'active' : ''}`} onClick={() => setMobilePropSheet(mobilePropSheet === 'style' ? null : 'style')}>
                   <TypeIcon />
                   Kiểu chữ
@@ -627,10 +626,7 @@ export function LeftToolbar() {
                   <ShadowIcon />
                   Đổ bóng
                 </button>
-                <button className={`mobile-prop-btn ${mobilePropSheet === 'advanced' ? 'active' : ''}`} onClick={() => setMobilePropSheet(mobilePropSheet === 'advanced' ? null : 'advanced')}>
-                  <SettingsIcon />
-                  Nâng cao
-                </button>
+
               </>
             )}
             {selectedElement.type === 'image' && (
@@ -717,7 +713,7 @@ export function LeftToolbar() {
               'spacing': 'Khoảng đệm',
               'border': 'Đường viền',
               'shadow': 'Đổ bóng',
-              'advanced': 'Nâng cao'
+              'advanced': 'Sửa nội dung'
             }[mobilePropSheet ?? ''] ?? 'Thuộc tính văn bản'}
           >
             {selectedElement.type === 'text' && selectedElement.textProps && (

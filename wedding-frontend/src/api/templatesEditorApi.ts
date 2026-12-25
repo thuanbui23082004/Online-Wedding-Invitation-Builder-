@@ -1,5 +1,5 @@
 import axiosClient from './axiosClient';
-import type { CanvasBlockPayload } from './cardsApi';
+import type { CanvasBlockPayload, CanvasPatch } from './cardsApi';
 
 export interface SaveTemplateCanvasPayload {
   blocks: CanvasBlockPayload[];
@@ -8,6 +8,10 @@ export interface SaveTemplateCanvasPayload {
 }
 
 export const templatesEditorApi = {
+  patchCanvas: async (id: string, patch: CanvasPatch) => {
+    await axiosClient.patch(`/admin/templates/${id}/canvas`, patch, { timeout: 30000 });
+  },
+
   /** Load template + blocks để đưa vào editor (không giới hạn status) */
   getTemplateCanvas: async (templateId: string) => {
     const res = await axiosClient.get(`/admin/templates/${templateId}/canvas`);

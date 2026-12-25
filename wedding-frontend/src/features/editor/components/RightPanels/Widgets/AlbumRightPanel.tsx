@@ -35,7 +35,7 @@ function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean
 }
 
 export function AlbumRightPanel({ id, props }: AlbumRightPanelProps) {
-  const { updateAlbumProps, pushHistory } = useEditorStore();
+  const { updateAlbumProps, pushHistory } = useEditorStore.getState();
   const [showAssetPicker, setShowAssetPicker] = useState(false);
 
   const upd = <K extends keyof AlbumContent>(key: K, value: AlbumContent[K]) => {

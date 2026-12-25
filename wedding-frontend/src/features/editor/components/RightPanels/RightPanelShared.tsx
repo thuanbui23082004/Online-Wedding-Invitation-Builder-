@@ -78,16 +78,18 @@ export function Slider({ label, value, min = 0, max = 1, step = 0.01, onChange, 
       <span className="rp-label" style={{ marginTop: "10px" }}>{label}</span>
       <div className="rp-slider-wrap">
         <input
-          type="range"
+          type="range" aria-label={label}
           className="rp-slider"
           min={min} max={max} step={step}
           value={value}
           style={{ '--pct': `${pct}%`, marginTop: "10px" } as React.CSSProperties}
           onChange={(e) => onChange(Number(e.target.value))}
-          onMouseUp={onCommit}
-          onTouchEnd={onCommit}
+          onPointerUp={onCommit}
+          onPointerCancel={onCommit}
+          onKeyUp={onCommit}
+          onBlur={onCommit}
         />
-        <span className="rp-slider-val">{displayVal ?? value.toFixed(2)}</span>
+        <span className="rp-slider-val">{displayVal ?? (Number.isFinite(value) ? value : min).toFixed(2)}</span>
       </div>
     </div>
   );
@@ -108,6 +110,7 @@ export function ColorField({ label, color, onChange, onCommit }: ColorFieldProps
   const [coords, setCoords] = useState({ top: 0, left: 0 });
 
   useEffect(() => {
+    if (!isOpen) return;
     const handleOutsideClick = (e: MouseEvent) => {
       if (isOpen && popoverRef.current && !popoverRef.current.contains(e.target as Node) && swatchRef.current && !swatchRef.current.contains(e.target as Node)) {
         setIsOpen(false);
@@ -234,7 +237,7 @@ export function FontField({ label = 'Font', fontFamily, onChange }: FontFieldPro
       >
         {fontFamily || 'Mặc định'}
       </button>
-      <FontPickerModal
+      {isOpen && <FontPickerModal
         isOpen={isOpen}
         onClose={() => setIsOpen(false)}
         onSelect={(font) => {
@@ -243,7 +246,7 @@ export function FontField({ label = 'Font', fontFamily, onChange }: FontFieldPro
           // Note: TextRightPanel didn't auto close, but usually you don't need to stay in font picker. Let's not auto-close unless desired.
         }}
         currentFont={fontFamily}
-      />
+      />}
     </div>
   );
 }

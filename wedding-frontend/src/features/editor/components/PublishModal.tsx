@@ -1,3 +1,4 @@
+import { EditorDialog } from './EditorDialog';
 import React, { useState, useEffect } from 'react';
 import { useEditorStore } from '../store/editorStore';
 import axiosClient from '../../../api/axiosClient';
@@ -12,9 +13,10 @@ interface PublishModalProps {
 }
 
 export function PublishModal({ isOpen, onClose }: PublishModalProps) {
-  const { cardId } = useEditorStore();
+  const cardId = useEditorStore(state => state.cardId);
   const [isPublishing, setIsPublishing] = useState(false);
   const [isPublic, setIsPublic] = useState(true);
+  const [wasPrivate, setWasPrivate] = useState(false);
   const [publishedSlug, setPublishedSlug] = useState('');
   const [copied, setCopied] = useState(false);
 
@@ -23,7 +25,10 @@ export function PublishModal({ isOpen, onClose }: PublishModalProps) {
   const [description, setDescription] = useState('');
   const [slug, setSlug] = useState('');
   const [coverImage, setCoverImage] = useState('');
-  const [currentSettings, setCurrentSettings] = useState<any>({});
+  const [ready, setReady] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const invalidSlug = !/^[a-z0-9]+(?:-[a-z0-9]+)*$/i.test(slug.trim());
 
   const [showAssetPicker, setShowAssetPicker] = useState(false);
   const [showCropModal, setShowCropModal] = useState(false);
@@ -39,30 +44,38 @@ export function PublishModal({ isOpen, onClose }: PublishModalProps) {
   // Fetch current card details when modal opens
   useEffect(() => {
     if (isOpen && cardId) {
-      axiosClient.get(`/cards/${cardId}`).then(res => {
-        if (res.data) {
+      let active = true;
+      setFailed(false);
+      setReady(false);
+      axiosClient.get(`/cards/${cardId}/summary`).then(res => {
+        if (active && res.data) {
           setTitle(res.data.title || 'Thiệp Cưới');
           setSlug(res.data.slug || '');
           setIsPublic(res.data.isPublic ?? true);
+          setWasPrivate(res.data.isPublic === false);
           const settings = res.data.settings || {};
-          setCurrentSettings(settings);
+          setReady(true);
           setCoverImage(settings.coverImage || '');
           setDescription(settings.description || '');
         }
-      }).catch(() => {});
+      }).catch(() => { if (active) setFailed(true); });
+      return () => { active = false; };
     }
-  }, [isOpen, cardId]);
+  }, [isOpen, cardId, attempt]);
 
   if (!isOpen) return null;
 
   const publicUrl = publishedSlug ? `${window.location.origin}/share/${publishedSlug}` : '';
 
-  const handleCopy = () => {
+  const handleCopy = async () => {
     if (!publicUrl) return;
-    navigator.clipboard.writeText(publicUrl).then(() => {
+    try {
+      await navigator.clipboard.writeText(publicUrl);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
-    });
+    } catch {
+      toast.error('Hãy chọn liên kết và sao chép thủ công.');
+    }
   };
 
   const handlePublish = async () => {
@@ -75,8 +88,9 @@ export function PublishModal({ isOpen, onClose }: PublishModalProps) {
       const res = await axiosClient.patch(`/cards/${cardId}`, {
         isPublic,
         title,
+        slug: slug.trim(),
         status: 'published',
-        settings: { ...currentSettings, coverImage, description }
+        settings: { coverImage, description }
       });
       const newSlug = res.data?.slug || slug;
       setPublishedSlug(newSlug);
@@ -92,7 +106,7 @@ export function PublishModal({ isOpen, onClose }: PublishModalProps) {
 
   return (
     <>
-      <div
+      <EditorDialog label="Xuất bản thiệp" onClose={onClose} busy={isPublishing} closeOnBackdrop={false}
         style={{
           position: 'fixed',
           inset: 0,
@@ -102,9 +116,8 @@ export function PublishModal({ isOpen, onClose }: PublishModalProps) {
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          padding: 20
+          padding: 'clamp(8px, 3vw, 20px)'
         }}
-        onClick={onClose}
       >
       <div
         style={{
@@ -112,6 +125,7 @@ export function PublishModal({ isOpen, onClose }: PublishModalProps) {
           borderRadius: 24,
           width: '100%',
           maxWidth: 600,
+          maxHeight: '100%',
           boxShadow: '0 25px 50px -12px rgba(0,0,0,0.25)',
           overflow: 'hidden',
           display: 'flex',
@@ -129,7 +143,7 @@ export function PublishModal({ isOpen, onClose }: PublishModalProps) {
           alignItems: 'center'
         }}>
           <h2 style={{ fontSize: 22, fontWeight: 700, margin: 0 }}>Xuất bản thiệp</h2>
-          <button
+          <button disabled={isPublishing} aria-label="Đóng cửa sổ xuất bản"
             onClick={onClose}
             style={{
               background: 'rgba(255,255,255,0.2)',
@@ -152,10 +166,14 @@ export function PublishModal({ isOpen, onClose }: PublishModalProps) {
         </div>
 
         {/* Content */}
-        <div style={{ padding: '32px' }}>
+        <div className="publish-body" style={{ overflowY: 'auto', padding: 'clamp(16px, 4vw, 32px)' }}>
 
           {/* ── PUBLISHED SUCCESS VIEW ── */}
-          {publishedSlug ? (
+          {!ready ? (
+            failed ? <div role="alert">Không tải được thông tin xuất bản.
+              <button className="ml-2 underline" onClick={() => setAttempt(value => value + 1)}>Thử lại</button>
+            </div> : <div role="status">Đang tải thông tin thiệp…</div>
+          ) : publishedSlug ? (
             <div style={{ textAlign: 'center', padding: '8px 0 16px' }}>
               <div style={{ fontSize: 56, marginBottom: 12 }}>🎉</div>
               <h3 style={{ fontSize: 20, fontWeight: 700, color: '#1e293b', margin: '0 0 8px 0' }}>Thiệp đã được xuất bản!</h3>
@@ -191,10 +209,10 @@ export function PublishModal({ isOpen, onClose }: PublishModalProps) {
             <h3 style={{ fontSize: 16, fontWeight: 600, color: '#334155', marginBottom: 16 }}>Tiêu đề & ảnh khi chia sẻ thiệp</h3>
 
 
-            <div style={{ display: 'flex', gap: 24 }}>
+            <div className="publish-details" style={{ display: 'flex', gap: 20 }}>
               {/* Thumbnail Area */}
               <div style={{
-                width: 220,
+                width: 'min(220px, 100%)',
                 height: 140,
                 backgroundColor: '#f1f5f9',
                 borderRadius: 16,
@@ -234,6 +252,7 @@ export function PublishModal({ isOpen, onClose }: PublishModalProps) {
               <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 16 }}>
                 <input
                   type="text"
+                  aria-label="Tiêu đề thiệp" maxLength={255} disabled={isPublishing}
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   placeholder="Tiêu đề thiệp..."
@@ -249,6 +268,7 @@ export function PublishModal({ isOpen, onClose }: PublishModalProps) {
                   }}
                 />
                 <textarea
+                  aria-label="Mô tả thiệp" disabled={isPublishing}
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                   placeholder="Mô tả thiệp..."
@@ -272,12 +292,13 @@ export function PublishModal({ isOpen, onClose }: PublishModalProps) {
           <div style={{ marginBottom: 32 }}>
             <h3 style={{ fontSize: 16, fontWeight: 600, color: '#334155', marginBottom: 16 }}>Tùy chỉnh URL thiệp</h3>
 
-            <div style={{ display: 'flex', borderRadius: 12, border: '1px solid #e2e8f0', overflow: 'hidden' }}>
+            <div className="publish-url" style={{ display: 'flex', borderRadius: 12, border: '1px solid #e2e8f0', overflow: 'hidden' }}>
               <div style={{ padding: '12px 16px', background: '#f8fafc', borderRight: '1px solid #e2e8f0', color: '#475569', fontWeight: 500, fontSize: 15 }}>
                 {window.location.origin}/share/
               </div>
               <input
                 type="text"
+                aria-label="Đường dẫn thiệp" maxLength={255} aria-invalid={invalidSlug} disabled={isPublishing}
                 value={slug}
                 onChange={(e) => setSlug(e.target.value)}
                 placeholder="duong-dan-thiep"
@@ -292,15 +313,23 @@ export function PublishModal({ isOpen, onClose }: PublishModalProps) {
                 }}
               />
             </div>
-            <p style={{ margin: '8px 0 0 0', fontSize: 13, color: '#94a3b8' }}>
-              *Xuất bản thiệp để mọi người có thể xem thiệp trực tiếp qua URL.
+            <p style={{ marginTop: 8, fontSize: 13, color: invalidSlug ? '#be123c' : '#475569' }}>
+              {invalidSlug ? 'Nhập đường dẫn gồm chữ không dấu, số và dấu gạch ngang giữa các từ.' : 'Đây là liên kết dùng để gửi thiệp cho khách.'}
             </p>
+            {!title.trim() && <p role="alert" className="text-rose-700">Nhập tiêu đề thiệp để xuất bản.</p>}
           </div>
+
+          {ready && wasPrivate && (
+            <label style={{ display: 'block', marginBottom: 16, color: '#334155' }}>
+              <input type="checkbox" checked={isPublic} onChange={event => setIsPublic(event.target.checked)} />
+              {' '}Cho phép khách có đường dẫn xem thiệp khi xuất bản
+            </label>
+          )}
 
           {/* Footer actions */}
           <div style={{ display: 'flex', gap: 12, borderTop: '1px solid #f1f5f9', paddingTop: 24 }}>
             <button
-              onClick={onClose}
+              onClick={onClose} disabled={isPublishing}
               style={{
                 flex: 1,
                 padding: '12px 24px',
@@ -317,7 +346,7 @@ export function PublishModal({ isOpen, onClose }: PublishModalProps) {
             </button>
             <button
               onClick={handlePublish}
-              disabled={isPublishing}
+              disabled={isPublishing || !ready || !isPublic || invalidSlug || !title.trim()}
               style={{
                 flex: 1,
                 justifyContent: 'center',
@@ -342,7 +371,7 @@ export function PublishModal({ isOpen, onClose }: PublishModalProps) {
         )} {/* ternary close */}
         </div>
       </div>
-      </div>
+      </EditorDialog>
 
       <AssetPickerModal
         isOpen={showAssetPicker}

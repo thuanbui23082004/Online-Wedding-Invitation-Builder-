@@ -30,6 +30,7 @@ interface CardStats {
   totalWishes: number;
   totalRsvps: number;
   totalGuestsInvited: number;
+  totalAttendees: number;
   attendingGroom: number;
   attendingBride: number;
   notAttending: number;
@@ -78,7 +79,7 @@ export default function CardDetailPage() {
     try {
       setLoading(true);
       const [cardData, statsData] = await Promise.all([
-        cardsApi.getCard(id!),
+        cardsApi.getCardSummary(id!),
         cardsApi.getCardStats(id!)
       ]);
       setCard(cardData);
@@ -555,7 +556,7 @@ export default function CardDetailPage() {
                   <span className="text-xs font-bold text-zinc-500 tracking-wide font-inter uppercase line-clamp-1">Tham dự</span>
                 </div>
                 <div className="relative z-10">
-                  <p className="text-3xl font-black text-emerald-600 font-inter">{stats.attendingGroom + stats.attendingBride}</p>
+                  <p className="text-3xl font-black text-emerald-600 font-inter">{stats.totalAttendees ?? stats.attendingGroom + stats.attendingBride}</p>
                   <div className="flex gap-3 mt-1.5 text-[11px] font-bold text-emerald-600/80 uppercase">
                     <span>Trai: {stats.attendingGroom}</span>
                     <span>Gái: {stats.attendingBride}</span>

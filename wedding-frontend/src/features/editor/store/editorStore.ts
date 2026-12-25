@@ -1,9 +1,12 @@
+import { newId as newBlockId } from '../../../lib/uuid';
 // ============================================================
 // EDITOR STORE - Zustand state management for the editor
 // ============================================================
 
+import { toast } from 'sonner';
 import { create } from 'zustand';
-import { toCanvas } from 'html-to-image';
+import { sameCanvas, snapshot, type Snapshot } from './canvasPatch';
+import { createSaveSession } from './saveSession';
 import type {
   EditorState,
   ToolType,
@@ -21,7 +24,7 @@ import type {
 import { assetsApi } from '../../../api/assetsApi';
 import { cardsApi } from '../../../api/cardsApi';
 import { templatesEditorApi } from '../../../api/templatesEditorApi';
-import type { CanvasBlockPayload } from '../../../api/cardsApi';
+
 
 // ── Default property sets ────────────────────────────────
 export const DEFAULT_ANIMATION_PROPS: AnimationProperties = {
@@ -276,24 +279,55 @@ export const DEFAULT_COVER_PAGE_PROPS: import('../types/editor.types').CoverPage
 };
 
 // ── Initial data ──────────────────────────────────────────
-const INITIAL_ELEMENTS: CanvasElement[] = [
-  {
-    id: 'el-1',
-    type: 'text',
-    x: 60,
-    y: 160,
-    width: 280,
-    height: 60,
-    zIndex: 1,
-    rotation: 0,
-    isSelected: true,
-    textProps: {
-      ...DEFAULT_TEXT_PROPS,
-      content: 'Nội dung',
-      fontSize: 26,
-    },
-  },
-];
+export interface StoredCanvasBlock {
+  id: string;
+  blockType: string;
+  posX?: number;
+  posY?: number;
+  width?: number;
+  height?: number;
+  zIndex?: number;
+  rotation?: number;
+  isLocked?: boolean;
+  isVisible?: boolean;
+  content?: Record<string, unknown>;
+  style?: string | AnimationProperties;
+}
+
+// Older invitations may have only a subset of the current style fields.
+// Fill missing values before taking the initial snapshot, so they are not resent on every save.
+export function decodeCanvasBlock(block: StoredCanvasBlock, index: number): CanvasElement {
+  let style = block.style;
+  if (typeof style === 'string') {
+    try { style = JSON.parse(style); } catch { style = undefined; }
+  }
+  const base = {
+    id: block.id || String(index),
+    x: block.posX ?? 0, y: block.posY ?? 0,
+    width: block.width ?? 100, height: block.height ?? 100,
+    zIndex: block.zIndex ?? 0, rotation: block.rotation ?? 0,
+    isLocked: block.isLocked ?? false,
+    animationProps: style && typeof style === 'object' && Object.keys(style).length
+      ? { ...DEFAULT_ANIMATION_PROPS, ...style } : undefined,
+  };
+  const content = block.content ?? {};
+  switch (block.blockType) {
+    case 'image': return { ...base, type: 'image', imageProps: { ...DEFAULT_IMAGE_PROPS, ...content } };
+    case 'shape': return { ...base, type: 'shape', shapeProps: { ...DEFAULT_SHAPE_PROPS, ...content } };
+    case 'countdown': return { ...base, type: 'countdown', countdownProps: { ...DEFAULT_COUNTDOWN_PROPS, ...content } };
+    case 'map': return { ...base, type: 'map', mapProps: { ...DEFAULT_MAP_PROPS, ...content } };
+    case 'qr_code': return { ...base, type: 'qr_code', qrGiftBoxProps: { ...DEFAULT_QR_GIFT_BOX_PROPS, ...content } };
+    case 'calendar': return { ...base, type: 'calendar', calendarProps: { ...DEFAULT_CALENDAR_PROPS, ...content } };
+    case 'album':
+    case 'gallery': return { ...base, type: 'album', albumProps: { ...DEFAULT_ALBUM_PROPS, ...content } };
+    case 'form':
+    case 'rsvp_form': return { ...base, type: 'form', formProps: { ...DEFAULT_FORM_PROPS, ...content } };
+    case 'button_contact':
+    case 'button': return { ...base, type: 'button_contact',
+      buttonContactProps: { ...DEFAULT_BUTTON_CONTACT_PROPS, phoneNumber: '', ...content } };
+    default: return { ...base, type: 'text', textProps: { ...DEFAULT_TEXT_PROPS, content: '', ...content } };
+  }
+}
 
 // ── Actions interface ─────────────────────────────────────
 interface EditorActions {
@@ -363,11 +397,13 @@ interface EditorActions {
   updateAnimationProps: (id: string, props: Partial<AnimationProperties>) => void;
   applyGlobalAnimation: (presetId: string, preset: (index: number) => Partial<AnimationProperties>) => void;
   triggerAnimationPreview: () => void;
-  updateElementPosition: (id: string, x: number, y: number) => void;
+  togglePositionLock: (id: string) => void;
+  updateElementPosition: (id: string, x: number, y: number, size?: {width: number; height: number}) => void;
   updateElementSize: (id: string, width: number, height: number) => void;
   updateElementRotation: (id: string, rotation: number) => void;
   deleteElement: (id: string) => void;
   duplicateElement: (id: string) => void;
+  pasteElement: (source: CanvasElement, offset?: number) => void;
   setZoom: (zoom: number) => void;
   setCanvasSize: (width: number, height: number) => void;
   toggleGrid: () => void;
@@ -393,12 +429,12 @@ interface EditorActions {
   updateCanvasBackground: (props: Partial<BackgroundProperties>) => void;
   addRecentColor: (color: string) => void;
   fetchUploadedAssets: () => Promise<void>;
-  setCardId: (id: string) => void;
-  setAutoSaveStatus: (status: EditorState['autoSaveStatus']) => void;
-  saveCanvasNow: () => Promise<void>;
+  applyAIImage: (src: string) => Promise<void>;
+  uploadImages: (files: File[], apply: (url: string, file: File) => void) => Promise<void>;
+  saveNow: (explicit?: boolean) => Promise<boolean>;
+  hasUnsavedChanges: () => boolean;
   loadCardData: (cardId: string) => Promise<void>;
   loadTemplateData: (templateId: string) => Promise<void>;
-  saveTemplateNow: () => Promise<void>;
 
   // Settings
   setAutoScroll: (enabled: boolean) => void;
@@ -422,27 +458,28 @@ const INITIAL_BACKGROUND: BackgroundProperties = {
   imageOpacity: 1,
 };
 
-const INITIAL_STATE: EditorState = {
-  currentPage: 'main',
+const INITIAL_CANVAS: Snapshot = {
   coverPageProps: DEFAULT_COVER_PAGE_PROPS,
+  elements: [],
+  canvasWidth: 500, // desktop-first, user can switch
+  canvasHeight: 2000,
+  music: null,
+  canvasBackground: INITIAL_BACKGROUND,
+  autoScroll: false,
+  autoScrollSpeed: 50,
+};
+
+const INITIAL_STATE: EditorState = {
+  ...INITIAL_CANVAS,
+  currentPage: 'main',
   activeTool: 'text',
-  selectedElement: INITIAL_ELEMENTS[0],
-  elements: INITIAL_ELEMENTS,
+  selectedElement: null,
   uploadedImages: [],
   uploadedMusics: [],
   zoom: 100,
   showGrid: false,
-  // Canvas dimensions
-  canvasWidth: 500, // desktop-first, user can switch
-  canvasHeight: 2000,
   cropElementId: null,
   aiModalState: null,
-  filmstripItems: Array.from({ length: 14 }, (_, i) => ({
-    id: `page-${i + 1}`,
-    thumbnail: '',
-    label: `Trang ${i + 1}`,
-    isActive: i === 0,
-  })),
   aiColors: [
     { id: 'c1', hex: '#8B1A1A', label: 'Deep Red' },
     { id: 'c2', hex: '#C0392B', label: 'Crimson' },
@@ -455,21 +492,18 @@ const INITIAL_STATE: EditorState = {
   ],
   activeRightTab: 'settings',
   showAIColorPanel: true,
-  history: [{ elements: INITIAL_ELEMENTS, canvasBackground: INITIAL_BACKGROUND }],
+  history: [INITIAL_CANVAS],
   historyIndex: 0,
-  music: null,
-  canvasBackground: INITIAL_BACKGROUND,
   recentColors: [],
   animationPreviewTick: 0,
   activeGlobalAnimationPreset: null,
   cardId: null,
   autoSaveStatus: 'idle',
-  lastSavedData: null,
+  loadFailed: false,
+  pendingUploads: 0,
   editorMode: 'card' as const,
   templateId: null,
   isLoadingEditor: false,
-  autoScroll: false,
-  autoScrollSpeed: 50,
 };
 
 // ── Store ─────────────────────────────────────────────────
@@ -489,35 +523,44 @@ const getViewportCenterY = (zoom: number, canvasHeight: number): number => {
   return 200;
 };
 
-export const useEditorStore = create<EditorState & EditorActions>((set, get) => ({
+export const useEditorStore = create<EditorState & EditorActions>((set, get) => {
+  let session: ReturnType<typeof createSaveSession>;
+  function startSession() {
+    session?.dispose();
+    session = createSaveSession(get, set);
+    return session;
+  }
+  startSession();
+
+  return {
   ...INITIAL_STATE,
 
   setAutoScroll: (enabled) => {
     set({ autoScroll: enabled });
-    get().pushHistory(); // Optional: whether changing scroll state should push history
+    get().pushHistory();
   },
   setAutoScrollSpeed: (speed) => {
     set({ autoScrollSpeed: speed });
   },
 
   setCurrentPage: (page) => {
-    set({ currentPage: page });
-    // Maybe deselect elements when switching pages
-    get().selectElement(null);
+    if (get().currentPage !== page) {
+      set({ currentPage: page, selectedElement: null, activeRightTab: 'settings' });
+    }
   },
 
   updateCoverPageProps: (props) => {
     set((state) => ({
       coverPageProps: { ...state.coverPageProps, ...props },
     }));
+    get().pushHistory();
   },
 
   setActiveTool: (tool) => set({ activeTool: tool }),
 
   selectElement: (id) => {
     const { elements } = get();
-    const updated = elements.map((el) => ({ ...el, isSelected: el.id === id }));
-    const selected = id ? updated.find((el) => el.id === id) ?? null : null;
+    const selected = id ? elements.find(el => el.id === id) ?? null : null;
 
     let activeTool = get().activeTool;
     if (selected) {
@@ -527,13 +570,13 @@ export const useEditorStore = create<EditorState & EditorActions>((set, get) => 
       else if (selected.type === 'countdown' || selected.type === 'map' || selected.type === 'qr_code' || selected.type === 'calendar') activeTool = 'widgets';
     }
 
-    set({ elements: updated, selectedElement: selected, activeTool });
+    set({ selectedElement: selected, activeTool });
   },
 
   // ── Add text element ──────────────────────────────────
   addTextElement: () => {
     const { elements } = get();
-    const id = `el-${Date.now()}`;
+    const id = newBlockId();
     const newEl: CanvasElement = {
       id,
       type: 'text',
@@ -543,12 +586,10 @@ export const useEditorStore = create<EditorState & EditorActions>((set, get) => 
       height: 60,
       zIndex: elements.length > 0 ? Math.max(...elements.map(el => el.zIndex)) + 1 : 1,
       rotation: 0,
-      isSelected: true,
       textProps: { ...DEFAULT_TEXT_PROPS, content: 'Văn bản mới' },
     };
-    const updated = elements.map((el) => ({ ...el, isSelected: false }));
     set({
-      elements: [...updated, newEl],
+      elements: [...elements, newEl],
       selectedElement: newEl,
       activeTool: 'text',
     });
@@ -558,7 +599,7 @@ export const useEditorStore = create<EditorState & EditorActions>((set, get) => 
   // ── Add image element ─────────────────────────────────
   addImageElement: (src, name = 'Hình ảnh', x, y) => {
     const { elements } = get();
-    const id = `el-img-${Date.now()}`;
+    const id = newBlockId();
     const defaultX = x !== undefined ? x : 50 + Math.random() * 80;
     const defaultY = y !== undefined ? y : Math.max(50, getViewportCenterY(get().zoom, get().canvasHeight) - 150 + Math.random() * 80);
     const newEl: CanvasElement = {
@@ -570,12 +611,10 @@ export const useEditorStore = create<EditorState & EditorActions>((set, get) => 
       height: 300,
       zIndex: elements.length > 0 ? Math.max(...elements.map(el => el.zIndex)) + 1 : 1,
       rotation: 0,
-      isSelected: true,
       imageProps: { ...DEFAULT_IMAGE_PROPS, src, alt: name },
     };
-    const updated = elements.map((el) => ({ ...el, isSelected: false }));
     set({
-      elements: [...updated, newEl],
+      elements: [...elements, newEl],
       selectedElement: newEl,
       activeTool: 'image',
     });
@@ -584,7 +623,7 @@ export const useEditorStore = create<EditorState & EditorActions>((set, get) => 
 
   addImageElementWithFrame: (frameType) => {
     const { elements } = get();
-    const id = `el-img-${Date.now()}`;
+    const id = newBlockId();
     const x = 50 + Math.random() * 80;
     const y = Math.max(50, getViewportCenterY(get().zoom, get().canvasHeight) - 150 + Math.random() * 80);
 
@@ -642,7 +681,6 @@ export const useEditorStore = create<EditorState & EditorActions>((set, get) => 
       height: frameType === 'polaroid' ? 280 : 240,
       zIndex: elements.length > 0 ? Math.max(...elements.map(el => el.zIndex)) + 1 : 1,
       rotation: 0,
-      isSelected: true,
       imageProps: {
         ...DEFAULT_IMAGE_PROPS,
         src: '',
@@ -651,9 +689,8 @@ export const useEditorStore = create<EditorState & EditorActions>((set, get) => 
       },
     };
 
-    const updated = elements.map((el) => ({ ...el, isSelected: false }));
     set({
-      elements: [...updated, newEl],
+      elements: [...elements, newEl],
       selectedElement: newEl,
       activeTool: 'image',
     });
@@ -663,7 +700,7 @@ export const useEditorStore = create<EditorState & EditorActions>((set, get) => 
   // ── Add shape element ─────────────────────────────────
   addShapeElement: (shapeType) => {
     const { elements } = get();
-    const id = `el-shape-${Date.now()}`;
+    const id = newBlockId();
     const x = 50 + Math.random() * 80;
     const y = Math.max(50, getViewportCenterY(get().zoom, get().canvasHeight) - 75 + Math.random() * 80);
 
@@ -690,12 +727,10 @@ export const useEditorStore = create<EditorState & EditorActions>((set, get) => 
       height,
       zIndex: elements.length > 0 ? Math.max(...elements.map(el => el.zIndex)) + 1 : 1,
       rotation: 0,
-      isSelected: true,
       shapeProps: { ...DEFAULT_SHAPE_PROPS, shapeType },
     };
-    const updated = elements.map((el) => ({ ...el, isSelected: false }));
     set({
-      elements: [...updated, newEl],
+      elements: [...elements, newEl],
       selectedElement: newEl,
       activeTool: 'tools',
     });
@@ -705,7 +740,7 @@ export const useEditorStore = create<EditorState & EditorActions>((set, get) => 
   // ── Add countdown element ───────────────────────────────
   addCountdownElement: (x, y) => {
     const { elements } = get();
-    const id = `el-countdown-${Date.now()}`;
+    const id = newBlockId();
     const defaultX = x !== undefined ? x : 50;
     const defaultY = y !== undefined ? y : getViewportCenterY(get().zoom, get().canvasHeight) - 50;
     const newEl: CanvasElement = {
@@ -717,12 +752,10 @@ export const useEditorStore = create<EditorState & EditorActions>((set, get) => 
       height: 100,
       zIndex: elements.length > 0 ? Math.max(...elements.map(el => el.zIndex)) + 1 : 1,
       rotation: 0,
-      isSelected: true,
       countdownProps: { ...DEFAULT_COUNTDOWN_PROPS },
     };
-    const updated = elements.map((el) => ({ ...el, isSelected: false }));
     set({
-      elements: [...updated, newEl],
+      elements: [...elements, newEl],
       selectedElement: newEl,
       activeTool: 'widgets',
     });
@@ -732,7 +765,7 @@ export const useEditorStore = create<EditorState & EditorActions>((set, get) => 
   // ── Add Map Element ─────────────────────────────────────
   addMapElement: (x, y) => {
     const { elements } = get();
-    const id = `el-map-${Date.now()}`;
+    const id = newBlockId();
     const defaultX = x !== undefined ? x : 50;
     const defaultY = y !== undefined ? y : getViewportCenterY(get().zoom, get().canvasHeight) - 150;
     const newEl: import('../types/editor.types').CanvasElement = {
@@ -744,12 +777,10 @@ export const useEditorStore = create<EditorState & EditorActions>((set, get) => 
       height: 300,
       zIndex: elements.length > 0 ? Math.max(...elements.map(el => el.zIndex)) + 1 : 1,
       rotation: 0,
-      isSelected: true,
       mapProps: { ...DEFAULT_MAP_PROPS },
     };
-    const updated = elements.map((el) => ({ ...el, isSelected: false }));
     set({
-      elements: [...updated, newEl],
+      elements: [...elements, newEl],
       selectedElement: newEl,
       activeTool: 'widgets',
     });
@@ -761,7 +792,7 @@ export const useEditorStore = create<EditorState & EditorActions>((set, get) => 
   // ── Add QR Code Element ─────────────────────────────────
   addQrCodeElement: (x, y) => {
     const { elements } = get();
-    const id = `el-qrcode-${Date.now()}`;
+    const id = newBlockId();
     const defaultX = x !== undefined ? x : 50;
     const defaultY = y !== undefined ? y : getViewportCenterY(get().zoom, get().canvasHeight) - 75;
     const newEl: import('../types/editor.types').CanvasElement = {
@@ -773,12 +804,10 @@ export const useEditorStore = create<EditorState & EditorActions>((set, get) => 
       height: 150,
       zIndex: elements.length > 0 ? Math.max(...elements.map(el => el.zIndex)) + 1 : 1,
       rotation: 0,
-      isSelected: true,
       qrGiftBoxProps: { ...DEFAULT_QR_GIFT_BOX_PROPS },
     };
-    const updated = elements.map((el) => ({ ...el, isSelected: false }));
     set({
-      elements: [...updated, newEl],
+      elements: [...elements, newEl],
       selectedElement: newEl,
       activeTool: 'widgets',
     });
@@ -788,7 +817,7 @@ export const useEditorStore = create<EditorState & EditorActions>((set, get) => 
   // ── Add Calendar Element ─────────────────────────────────
   addCalendarElement: (x, y) => {
     const { elements } = get();
-    const id = `el-calendar-${Date.now()}`;
+    const id = newBlockId();
     const defaultX = x !== undefined ? x : 50;
     const defaultY = y !== undefined ? y : getViewportCenterY(get().zoom, get().canvasHeight) - 160;
     const newEl: import('../types/editor.types').CanvasElement = {
@@ -800,12 +829,10 @@ export const useEditorStore = create<EditorState & EditorActions>((set, get) => 
       height: 320,
       zIndex: elements.length > 0 ? Math.max(...elements.map(el => el.zIndex)) + 1 : 1,
       rotation: 0,
-      isSelected: true,
       calendarProps: { ...DEFAULT_CALENDAR_PROPS },
     };
-    const updated = elements.map((el) => ({ ...el, isSelected: false }));
     set({
-      elements: [...updated, newEl],
+      elements: [...elements, newEl],
       selectedElement: newEl,
       activeTool: 'widgets',
     });
@@ -815,7 +842,7 @@ export const useEditorStore = create<EditorState & EditorActions>((set, get) => 
   // ── Add Album Element ────────────────────────────────────
   addAlbumElement: (x, y) => {
     const { elements } = get();
-    const id = `el-album-${Date.now()}`;
+    const id = newBlockId();
     const defaultX = x !== undefined ? x : 50;
     const defaultY = y !== undefined ? y : getViewportCenterY(get().zoom, get().canvasHeight) - 150;
     const newEl: import('../types/editor.types').CanvasElement = {
@@ -827,12 +854,10 @@ export const useEditorStore = create<EditorState & EditorActions>((set, get) => 
       height: 300,
       zIndex: elements.length > 0 ? Math.max(...elements.map(el => el.zIndex)) + 1 : 1,
       rotation: 0,
-      isSelected: true,
       albumProps: { ...DEFAULT_ALBUM_PROPS },
     };
-    const updated = elements.map((el) => ({ ...el, isSelected: false }));
     set({
-      elements: [...updated, newEl],
+      elements: [...elements, newEl],
       selectedElement: newEl,
       activeTool: 'widgets',
     });
@@ -842,7 +867,7 @@ export const useEditorStore = create<EditorState & EditorActions>((set, get) => 
   // ── Add Form Element ─────────────────────────────────────
   addFormElement: (x, y) => {
     const { elements } = get();
-    const id = `el-form-${Date.now()}`;
+    const id = newBlockId();
     const defaultX = x !== undefined ? x : 50;
     const defaultY = y !== undefined ? y : getViewportCenterY(get().zoom, get().canvasHeight) - 175;
     const newEl: import('../types/editor.types').CanvasElement = {
@@ -854,12 +879,10 @@ export const useEditorStore = create<EditorState & EditorActions>((set, get) => 
       height: 350,
       zIndex: elements.length > 0 ? Math.max(...elements.map(el => el.zIndex)) + 1 : 1,
       rotation: 0,
-      isSelected: true,
       formProps: { ...DEFAULT_FORM_PROPS },
     };
-    const updated = elements.map((el) => ({ ...el, isSelected: false }));
     set({
-      elements: [...updated, newEl],
+      elements: [...elements, newEl],
       selectedElement: newEl,
       activeTool: 'widgets',
     });
@@ -945,6 +968,7 @@ export const useEditorStore = create<EditorState & EditorActions>((set, get) => 
         ? updated.find((el) => el.id === id) ?? null
         : selectedElement;
     set({ elements: updated, selectedElement: updatedSelected });
+    get().pushHistory();
   },
 
   updateMapProps: (id, props) => {
@@ -958,6 +982,7 @@ export const useEditorStore = create<EditorState & EditorActions>((set, get) => 
         ? updated.find((el) => el.id === id) ?? null
         : selectedElement;
     set({ elements: updated, selectedElement: updatedSelected });
+    get().pushHistory();
   },
 
   updateQrGiftBoxProps: (id, props) => {
@@ -971,6 +996,7 @@ export const useEditorStore = create<EditorState & EditorActions>((set, get) => 
         ? updated.find((el) => el.id === id) ?? null
         : selectedElement;
     set({ elements: updated, selectedElement: updatedSelected });
+    get().pushHistory();
   },
 
   updateCalendarProps: (id, props) => {
@@ -984,6 +1010,7 @@ export const useEditorStore = create<EditorState & EditorActions>((set, get) => 
         ? updated.find((el) => el.id === id) ?? null
         : selectedElement;
     set({ elements: updated, selectedElement: updatedSelected });
+    get().pushHistory();
   },
   updateAlbumProps: (id, props) => {
     const { elements, selectedElement } = get();
@@ -1009,40 +1036,33 @@ export const useEditorStore = create<EditorState & EditorActions>((set, get) => 
         ? updated.find((el) => el.id === id) ?? null
         : selectedElement;
     set({ elements: updated, selectedElement: updatedSelected });
+    get().pushHistory();
   },
 
   // ── Geometry updates ──────────────────────────────────
-  updateElementPosition: (id, x, y) => {
-    const { elements, selectedElement } = get();
-    const updated = elements.map((el) => (el.id === id ? { ...el, x, y } : el));
-    const updatedSelected =
-      selectedElement?.id === id ? { ...selectedElement, x, y } : selectedElement;
-    set({ elements: updated, selectedElement: updatedSelected });
+  togglePositionLock: (id) => {
+    const element = get().elements.find(el => el.id === id);
+    if (!element) return;
+    replaceElement(element, { isLocked: !element.isLocked });
+    get().pushHistory();
+  },
+
+  updateElementPosition: (id, x, y, size) => {
+    const prev = get().elements.find(el => el.id === id);
+    if (!prev || prev.isLocked || (prev.x === x && prev.y === y && !size)) return;
+    replaceElement(prev, { x, y, ...size });
   },
 
   updateElementSize: (id, width, height) => {
-    const { elements, selectedElement } = get();
-    console.log('[editorStore] updateElementSize ->', { id, width, height });
-    const updated = elements.map((el) =>
-      el.id === id ? { ...el, width, height } : el
-    );
-    const updatedSelected =
-      selectedElement?.id === id
-        ? { ...selectedElement, width, height }
-        : selectedElement;
-    set({ elements: updated, selectedElement: updatedSelected });
+    const prev = get().elements.find(el => el.id === id);
+    if (!prev || prev.isLocked || (prev.width === width && prev.height === height)) return;
+    replaceElement(prev, { width, height });
   },
 
   updateElementRotation: (id, rotation) => {
-    const { elements, selectedElement } = get();
-    const updated = elements.map((el) =>
-      el.id === id ? { ...el, rotation } : el
-    );
-    const updatedSelected =
-      selectedElement?.id === id
-        ? { ...selectedElement, rotation }
-        : selectedElement;
-    set({ elements: updated, selectedElement: updatedSelected });
+    const prev = get().elements.find(el => el.id === id);
+    if (!prev || prev.isLocked || prev.rotation === rotation) return;
+    replaceElement(prev, { rotation });
   },
 
   setCropElementId: (id) => set({ cropElementId: id }),
@@ -1050,6 +1070,7 @@ export const useEditorStore = create<EditorState & EditorActions>((set, get) => 
   setAiModalState: (state) => set({ aiModalState: state }),
 
   updateElementCrop: (id, cropData, newWidth, newHeight) => {
+    if (get().elements.find(el => el.id === id)?.isLocked) return;
     const { elements, selectedElement } = get();
     const updated = elements.map((el) => {
       if (el.id !== id || !el.imageProps) return el;
@@ -1096,7 +1117,7 @@ export const useEditorStore = create<EditorState & EditorActions>((set, get) => 
   // ── Add Button Contact Element ───────────────────────────
   addButtonContactElement: (x, y) => {
     const { elements } = get();
-    const id = `el-button-contact-${Date.now()}`;
+    const id = newBlockId();
     const defaultX = x !== undefined ? x : 100;
     const defaultY = y !== undefined ? y : getViewportCenterY(get().zoom, get().canvasHeight) - 30;
     const newEl: import('../types/editor.types').CanvasElement = {
@@ -1108,12 +1129,10 @@ export const useEditorStore = create<EditorState & EditorActions>((set, get) => 
       height: 48,
       zIndex: elements.length > 0 ? Math.max(...elements.map(el => el.zIndex)) + 1 : 1,
       rotation: 0,
-      isSelected: true,
       buttonContactProps: { ...DEFAULT_BUTTON_CONTACT_PROPS },
     };
-    const updated = elements.map((el) => ({ ...el, isSelected: false }));
     set({
-      elements: [...updated, newEl],
+      elements: [...elements, newEl],
       selectedElement: newEl,
       activeTool: 'widgets',
     });
@@ -1121,31 +1140,31 @@ export const useEditorStore = create<EditorState & EditorActions>((set, get) => 
   },
 
   updateButtonContactProps: (id, props) => {
-    const { elements } = get();
-    set({
-      elements: elements.map((el) => (el.id === id ? { ...el, buttonContactProps: { ...el.buttonContactProps!, ...props } } : el)),
-    });
+    const { elements, selectedElement } = get();
+    const next = elements.map(el => el.id === id
+      ? { ...el, buttonContactProps: { ...el.buttonContactProps!, ...props } }
+      : el);
+    set({ elements: next, selectedElement: next.find(el => el.id === selectedElement?.id) ?? null });
     get().pushHistory();
   },
 
   duplicateElement: (id) => {
-    const { elements } = get();
-    const src = elements.find((el) => el.id === id);
-    if (!src) return;
-    const newEl: CanvasElement = {
-      ...src,
-      id: `el-${Date.now()}`,
-      x: src.x + 20,
-      y: src.y + 20,
-      zIndex: elements.length > 0 ? Math.max(...elements.map(el => el.zIndex)) + 1 : 1,
-      isSelected: true,
-      textProps: src.textProps ? { ...src.textProps } : undefined,
-      imageProps: src.imageProps ? { ...src.imageProps } : undefined,
-      shapeProps: src.shapeProps ? { ...src.shapeProps } : undefined,
-      countdownProps: src.countdownProps ? { ...src.countdownProps } : undefined,
+    const source = get().elements.find(el => el.id === id);
+    if (source) get().pasteElement(source);
+  },
+
+  pasteElement: (source, offset = 20) => {
+    const { elements, canvasWidth, canvasHeight } = get();
+    const limit = (pos: number, size: number, edge: number) =>
+      Math.max(16 - size, Math.min(edge - 16, pos + offset));
+    // Element content is immutable. Retain the copy even after editing or deleting its source.
+    const copy: CanvasElement = {
+      ...source, id: newBlockId(), isLocked: false,
+      x: limit(source.x, source.width, canvasWidth),
+      y: limit(source.y, source.height, canvasHeight),
+      zIndex: elements.reduce((max, el) => Math.max(max, el.zIndex), 0) + 1,
     };
-    const updated = elements.map((el) => ({ ...el, isSelected: false }));
-    set({ elements: [...updated, newEl], selectedElement: newEl });
+    set({ elements: [...elements, copy], selectedElement: copy });
     get().pushHistory();
   },
 
@@ -1182,9 +1201,56 @@ export const useEditorStore = create<EditorState & EditorActions>((set, get) => 
     });
   },
 
+  applyAIImage: async (src) => {
+    const { aiModalState, updateImageProp, pushHistory, setAiModalState } = get();
+    if (!aiModalState) return;
+    const apply = (url: string) => {
+      if (get().aiModalState !== aiModalState) return;
+      updateImageProp(aiModalState.elementId, 'src', url);
+      pushHistory();
+      setAiModalState(null);
+    };
+    if (!src.startsWith('data:')) return apply(src);
+    try {
+      const blob = await (await fetch(src)).blob();
+      if (get().aiModalState !== aiModalState) return;
+      await get().uploadImages([new File([blob], 'ai.webp', { type: blob.type })], apply);
+    } catch {
+      toast.error('Không thể tải ảnh đã xử lý.');
+    }
+  },
+
+  uploadImages: async (files, apply) => {
+    const current = session;
+    const images = files.filter(file => file.type.startsWith('image/'));
+    if (!images.length) return;
+    set(state => ({ pendingUploads: state.pendingUploads + 1 }));
+    try {
+      // Bound upload memory on mobile and preserve the order of the selected files.
+      for (const file of images) {
+        if (current !== session) break;
+        try {
+          const asset = await assetsApi.uploadAsset(file);
+          if (current !== session) break;
+          get().addUploadedImage({
+            id: asset.id, src: asset.url, name: file.name, thumbnailSrc: asset.thumbnailUrl || asset.url,
+          });
+          apply(asset.url, file);
+        } catch {
+          if (current === session) toast.error('Không tải được ảnh ' + file.name);
+        }
+      }
+    } finally {
+      if (current === session) set(state => ({ pendingUploads: state.pendingUploads - 1 }));
+    }
+  },
+
   fetchUploadedAssets: async () => {
+    const current = session;
+    const { uploadedImages, uploadedMusics } = get();
     try {
       const assets = await assetsApi.getAssets();
+      if (current !== session || get().uploadedImages !== uploadedImages || get().uploadedMusics !== uploadedMusics) return;
       const images: UploadedImage[] = [];
       const musics: MusicProperties[] = [];
 
@@ -1217,7 +1283,10 @@ export const useEditorStore = create<EditorState & EditorActions>((set, get) => 
   },
 
   // ── Music ─────────────────────────────────────────────
-  setMusic: (music) => set({ music }),
+  setMusic: (music) => {
+    set({ music });
+    get().pushHistory();
+  },
 
   // ── Layer ordering (Z-Index) ──────────────────────────
   bringElementForward: (id) => {
@@ -1233,7 +1302,7 @@ export const useEditorStore = create<EditorState & EditorActions>((set, get) => 
     sorted[index + 1] = temp;
 
     // Re-assign z-index cleanly
-    const updatedElements = sorted.map((el, i) => ({ ...el, zIndex: i + 1 }));
+    const updatedElements = sorted.map((el, i) => el.zIndex === i + 1 ? el : { ...el, zIndex: i + 1 });
 
     const updatedSelected = updatedElements.find(el => el.id === selectedElement?.id) ?? null;
 
@@ -1249,7 +1318,7 @@ export const useEditorStore = create<EditorState & EditorActions>((set, get) => 
     const target = sorted[index];
     sorted.splice(index, 1);
     sorted.push(target);
-    const updatedElements = sorted.map((el, i) => ({ ...el, zIndex: i + 1 }));
+    const updatedElements = sorted.map((el, i) => el.zIndex === i + 1 ? el : { ...el, zIndex: i + 1 });
     const updatedSelected = updatedElements.find(el => el.id === selectedElement?.id) ?? null;
     set({ elements: updatedElements, selectedElement: updatedSelected });
     get().pushHistory();
@@ -1262,7 +1331,7 @@ export const useEditorStore = create<EditorState & EditorActions>((set, get) => 
     const target = sorted[index];
     sorted.splice(index, 1);
     sorted.unshift(target);
-    const updatedElements = sorted.map((el, i) => ({ ...el, zIndex: i + 1 }));
+    const updatedElements = sorted.map((el, i) => el.zIndex === i + 1 ? el : { ...el, zIndex: i + 1 });
     const updatedSelected = updatedElements.find(el => el.id === selectedElement?.id) ?? null;
     set({ elements: updatedElements, selectedElement: updatedSelected });
     get().pushHistory();
@@ -1281,7 +1350,7 @@ export const useEditorStore = create<EditorState & EditorActions>((set, get) => 
     sorted[index - 1] = temp;
 
     // Re-assign z-index cleanly
-    const updatedElements = sorted.map((el, i) => ({ ...el, zIndex: i + 1 }));
+    const updatedElements = sorted.map((el, i) => el.zIndex === i + 1 ? el : { ...el, zIndex: i + 1 });
 
     const updatedSelected = updatedElements.find(el => el.id === selectedElement?.id) ?? null;
 
@@ -1292,7 +1361,7 @@ export const useEditorStore = create<EditorState & EditorActions>((set, get) => 
   alignElementToPage: (id: string, align: 'top' | 'bottom' | 'left' | 'right' | 'center' | 'middle') => {
     const { elements, canvasWidth, canvasHeight, selectedElement } = get();
     const element = elements.find((el) => el.id === id);
-    if (!element) return;
+    if (!element || element.isLocked) return;
     const w = element.width;
     const h = element.height;
     // current element center
@@ -1319,7 +1388,7 @@ export const useEditorStore = create<EditorState & EditorActions>((set, get) => 
         targetCenterY = canvasHeight - h / 2;
         break;
       case 'middle':
-        targetCenterY = getViewportCenterY(get().zoom, canvasHeight);
+        targetCenterY = canvasHeight / 2;
         break;
     }
 
@@ -1337,39 +1406,35 @@ export const useEditorStore = create<EditorState & EditorActions>((set, get) => 
   // ── History ───────────────────────────────────────────
 
   pushHistory: () => {
-    const { elements, canvasBackground, history, historyIndex } = get();
-    const newHistory = history.slice(0, historyIndex + 1);
-    newHistory.push({
-      elements: JSON.parse(JSON.stringify(elements)),
-      canvasBackground: JSON.parse(JSON.stringify(canvasBackground)),
-    });
-    set({ history: newHistory, historyIndex: newHistory.length - 1 });
+    const { history, historyIndex } = get();
+    const entry = snapshot(get());
+    if (sameCanvas(history[historyIndex], entry)) return;
+    // All edits replace the affected objects. Undo can share every untouched block.
+    const next = history.slice(Math.max(0, historyIndex - 49), historyIndex + 1);
+    next.push(entry);
+    set({ history: next, historyIndex: next.length - 1 });
   },
 
   undo: () => {
     const { history, historyIndex } = get();
-    if (historyIndex <= 0) return;
-    const newIndex = historyIndex - 1;
-    const state = JSON.parse(JSON.stringify(history[newIndex]));
-    set({
-      elements: state.elements,
-      canvasBackground: state.canvasBackground,
-      historyIndex: newIndex,
-      selectedElement: null
-    });
+    if (historyIndex > 0) {
+      const entry = history[historyIndex - 1];
+      const selectedId = get().selectedElement?.id;
+      set({ ...entry, historyIndex: historyIndex - 1,
+        selectedElement: entry.elements.find(el => el.id === selectedId) ?? null });
+
+    }
   },
 
   redo: () => {
     const { history, historyIndex } = get();
-    if (historyIndex >= history.length - 1) return;
-    const newIndex = historyIndex + 1;
-    const state = JSON.parse(JSON.stringify(history[newIndex]));
-    set({
-      elements: state.elements,
-      canvasBackground: state.canvasBackground,
-      historyIndex: newIndex,
-      selectedElement: null
-    });
+    if (historyIndex < history.length - 1) {
+      const entry = history[historyIndex + 1];
+      const selectedId = get().selectedElement?.id;
+      set({ ...entry, historyIndex: historyIndex + 1,
+        selectedElement: entry.elements.find(el => el.id === selectedId) ?? null });
+
+    }
   },
   // ── Animation ────────────────────────────────────────
   updateAnimationProps: (id, props) => {
@@ -1394,9 +1459,9 @@ export const useEditorStore = create<EditorState & EditorActions>((set, get) => 
     // Sort elements by Y coordinate (or zIndex) to determine sequential order.
     const sorted = [...elements].sort((a, b) => a.y - b.y);
 
+    const order = new Map(sorted.map((el, i) => [el.id, i]));
     const updated = elements.map((el) => {
-      const index = sorted.findIndex(e => e.id === el.id);
-      const props = preset(index);
+      const props = preset(order.get(el.id)!);
       return {
         ...el,
         animationProps: { ...(el.animationProps ?? DEFAULT_ANIMATION_PROPS), ...props }
@@ -1418,384 +1483,75 @@ export const useEditorStore = create<EditorState & EditorActions>((set, get) => 
 
   // ── Reset về bản trắng ────────────────────────────────
   resetEditorToBlank: () => {
+    const current = startSession();
+    set(INITIAL_STATE);
+    current.ready();
+  },
+
+  saveNow: (explicit = false) => {
+    if (explicit && get().pendingUploads) {
+      toast.info('Vui lòng đợi tải ảnh xong rồi lưu.');
+      return Promise.resolve(false);
+    }
+    return session.save(explicit);
+  },
+  hasUnsavedChanges: () => session.dirty(),
+  loadCardData: (id) => loadDocument(id, false),
+  loadTemplateData: (id) => loadDocument(id, true),
+  };
+
+  function replaceElement(prev: CanvasElement, changes: Partial<CanvasElement>) {
+    const { elements, selectedElement } = get();
+    const updated = { ...prev, ...changes };
+    const next = elements.slice();
+    next[elements.indexOf(prev)] = updated;
+    set({ elements: next, selectedElement: selectedElement?.id === prev.id ? updated : selectedElement });
+  }
+
+  async function loadDocument(id: string, template: boolean) {
+    const current = startSession();
     set({
       ...INITIAL_STATE,
-      elements: [],
-      selectedElement: null,
-      history: [{ elements: [], canvasBackground: INITIAL_BACKGROUND }],
-      historyIndex: 0,
-      cardId: null,
-      templateId: null,
-      music: null,
-      canvasBackground: INITIAL_BACKGROUND,
-      editorMode: 'card',
-      isLoadingEditor: false,
-      autoSaveStatus: 'idle',
-      lastSavedData: null,
+      cardId: template ? null : id,
+      templateId: template ? id : null,
+      editorMode: template ? 'template' : 'card',
+      isLoadingEditor: true,
     });
-  },
-
-  // ── Auto-save ─────────────────────────────────────────
-  setCardId: (id) => set({ cardId: id }),
-  setAutoSaveStatus: (status) => set({ autoSaveStatus: status }),
-
-  saveCanvasNow: async () => {
-    let currentCardId = get().cardId;
-
-    if (!currentCardId) {
-      set({ autoSaveStatus: 'saving' });
-      try {
-        const newCard = await cardsApi.createCard({
-          title: 'Thiết kế mới',
-        });
-        currentCardId = newCard.id;
-        set({ cardId: currentCardId });
-
-        // Cập nhật URL trên trình duyệt để thêm ?id=...
-        const url = new URL(window.location.href);
-        url.searchParams.set('id', currentCardId as string);
-        window.history.replaceState({}, '', url.toString());
-      } catch (err) {
-        console.error('[saveCanvasNow] Create new card failed:', err);
-        set({ autoSaveStatus: 'error' });
-        return;
-      }
-    }
-
-    const { elements, canvasBackground, music, canvasWidth, canvasHeight, autoScroll, autoScrollSpeed, coverPageProps, lastSavedData } = get();
-
-    const currentDataStr = JSON.stringify({ elements, canvasBackground, music, canvasWidth, canvasHeight, autoScroll, autoScrollSpeed, coverPageProps });
-    if (currentDataStr === lastSavedData) return;
-
-    set({ autoSaveStatus: 'saving' });
     try {
-      // Map elements → CanvasBlockPayload
-      const blocks: CanvasBlockPayload[] = elements.map((el) => ({
-        id: el.id,
-        blockType:
-          el.type === 'text' ? 'text'
-            : el.type === 'image' ? 'image'
-              : el.type === 'shape' ? 'shape'
-                : el.type === 'countdown' ? 'countdown'
-                  : el.type === 'map' ? 'map'
-                    : el.type === 'qr_code' ? 'qr_code'
-                      : el.type === 'calendar' ? 'calendar'
-                        : el.type === 'album' ? 'gallery'
-                          : el.type === 'form' ? 'rsvp_form'
-                            : el.type === 'button_contact' ? 'button'
-                              : 'text',
-        posX: el.x,
-        posY: el.y,
-        width: el.width,
-        height: el.height,
-        rotation: el.rotation,
-        zIndex: el.zIndex,
-        content: (() => {
-          if (el.type === 'text') return el.textProps as object ?? {};
-          if (el.type === 'image') return el.imageProps as object ?? {};
-          if (el.type === 'shape') return el.shapeProps as object ?? {};
-          if (el.type === 'countdown') return el.countdownProps as object ?? {};
-          if (el.type === 'map') return el.mapProps as object ?? {};
-          if (el.type === 'qr_code') return el.qrGiftBoxProps as object ?? {};
-          if (el.type === 'calendar') return el.calendarProps as object ?? {};
-          if (el.type === 'album') return el.albumProps as object ?? {};
-          if (el.type === 'form') return el.formProps as object ?? {};
-          if (el.type === 'button_contact') return el.buttonContactProps as object ?? {};
-          return {};
-        })(),
-        style: el.animationProps ? (el.animationProps as object) : {},
-        isLocked: false,
-        isVisible: true,
-      }));
+      const data = template
+        ? await templatesEditorApi.getTemplateCanvas(id)
+        : await cardsApi.getCard(id);
+      if (session !== current) return;
+      if (!Array.isArray(data.blocks)) throw new Error('Thiết kế không hợp lệ');
+      const elements: CanvasElement[] = data.blocks.map(decodeCanvasBlock);
 
-      const settings = {
-        ...(music ? { music } : {}),
-        canvasHeight: get().canvasHeight,
-        canvasWidth: get().canvasWidth,
-        autoScroll: get().autoScroll,
-        autoScrollSpeed: get().autoScrollSpeed,
-        coverPage: get().coverPageProps,
+      const background = { ...INITIAL_BACKGROUND, ...data.background };
+      if (background.type === 'color') {
+        background.type = 'solid';
+        background.color = background.value || '#ffffff';
+      }
+      const settings = template ? background : data.settings ?? {};
+      // An element may extend beyond the canvas intentionally (for example a cropped image).
+      const height = settings.canvasHeight ?? background.canvasHeight
+        ?? elements.reduce((max, el) => Math.max(max, el.y + el.height), INITIAL_STATE.canvasHeight);
+      const autoScroll = settings.autoScroll ?? background.autoScroll ?? false;
+      const autoScrollSpeed = settings.autoScrollSpeed ?? background.autoScrollSpeed ?? 50;
+      const loaded: Snapshot = {
+        elements,
+        canvasBackground: background,
+        music: settings.music ?? null,
+        canvasWidth: settings.canvasWidth ?? data.canvasWidth ?? INITIAL_STATE.canvasWidth,
+        canvasHeight: height,
+        autoScroll,
+        autoScrollSpeed,
+        coverPageProps: { ...DEFAULT_COVER_PAGE_PROPS, ...settings.coverPage },
       };
-
-      await cardsApi.saveCanvas(currentCardId as string, {
-        blocks,
-        background: canvasBackground as object,
-        settings,
-      });
-
-      // DB đã lưu xong → báo 'saved' ngay, không chờ thumbnail
-      set({ autoSaveStatus: 'saved', lastSavedData: currentDataStr });
-      setTimeout(() => {
-        const currentStatus = get().autoSaveStatus;
-        if (currentStatus === 'saved') set({ autoSaveStatus: 'idle' });
-      }, 3000);
-
-      // Capture & upload thumbnail NGẦM (fire-and-forget, không block UI)
-      void (async () => {
-        try {
-          const node = document.getElementById('editor-canvas-frame');
-          if (node) {
-            const canvas = await toCanvas(node, { cacheBust: true, useCORS: true, allowTaint: true } as any);
-            const blob = await new Promise<Blob | null>((resolve) => {
-              canvas.toBlob((b) => resolve(b), 'image/webp', 0.8);
-            });
-            if (blob) {
-              await cardsApi.uploadCardThumbnail(currentCardId as string, blob);
-            }
-          }
-        } catch (thumbErr) {
-          console.warn('[saveCanvasNow] Thumbnail upload failed (non-critical):', thumbErr);
-        }
-      })();
-    } catch (err) {
-      console.error('[AutoSave] Failed:', err);
-      set({ autoSaveStatus: 'error' });
+      set({ ...loaded, history: [loaded], isLoadingEditor: false });
+      current.ready(settings.canvasHeight !== get().canvasHeight, !settings.coverPage);
+    } catch (error) {
+      if (session !== current) return;
+      console.error('Không tải được thiết kế', error);
+      set({ isLoadingEditor: false, loadFailed: true });
     }
-  },
-
-  loadCardData: async (cardId: string) => {
-    set({ cardId, editorMode: 'card', isLoadingEditor: true });
-    try {
-      const card = await cardsApi.getCard(cardId);
-      // Map blocks → elements
-      const elements = (card.blocks ?? []).map((block: any) => {
-        const base = {
-          id: block.id,
-          x: block.posX,
-          y: block.posY,
-          width: block.width,
-          height: block.height,
-          rotation: block.rotation,
-          zIndex: block.zIndex,
-          isSelected: false,
-          animationProps: block.style ?? undefined,
-        };
-        if (block.blockType === 'text') {
-          return { ...base, type: 'text' as const, textProps: block.content };
-        } else if (block.blockType === 'image') {
-          return { ...base, type: 'image' as const, imageProps: block.content };
-        } else if (block.blockType === 'shape') {
-          return { ...base, type: 'shape' as const, shapeProps: block.content };
-        } else if (block.blockType === 'countdown') {
-          return { ...base, type: 'countdown' as const, countdownProps: block.content };
-        } else if (block.blockType === 'map') {
-          return { ...base, type: 'map' as const, mapProps: block.content };
-        } else if (block.blockType === 'qr_code') {
-          return { ...base, type: 'qr_code' as const, qrGiftBoxProps: block.content };
-        } else if (block.blockType === 'calendar') {
-          return { ...base, type: 'calendar' as const, calendarProps: block.content };
-        } else if (block.blockType === 'gallery') {
-          return { ...base, type: 'album' as const, albumProps: block.content };
-        } else if (block.blockType === 'rsvp_form') {
-          return { ...base, type: 'form' as const, formProps: block.content };
-        } else if (block.blockType === 'button') {
-          return { ...base, type: 'button_contact' as const, buttonContactProps: block.content };
-        }
-        return { ...base, type: 'text' as const, textProps: block.content };
-      });
-
-      const background = card.background ?? get().canvasBackground;
-      const music = card.settings?.music ?? null;
-      let height = card.canvasHeight ?? card.settings?.canvasHeight ?? (card.background as any)?.canvasHeight ?? get().canvasHeight;
-      // Auto-expand height if elements are out of bounds
-      if (elements.length > 0) {
-        const maxElementY = Math.max(...elements.map((el: any) => el.y + el.height));
-        if (maxElementY + 100 > height) {
-          height = maxElementY + 100;
-        }
-      }
-      const autoScroll = card.settings?.autoScroll ?? (card.background as any)?.autoScroll ?? false;
-      const autoScrollSpeed = card.settings?.autoScrollSpeed ?? (card.background as any)?.autoScrollSpeed ?? 50;
-
-      set({
-        cardId,
-        elements,
-        canvasBackground: background,
-        music,
-        canvasWidth: card.settings?.canvasWidth ?? card.canvasWidth ?? get().canvasWidth,
-        canvasHeight: height,
-        autoScroll,
-        autoScrollSpeed,
-        coverPageProps: card.settings?.coverPage ?? DEFAULT_COVER_PAGE_PROPS,
-        history: [{ elements, canvasBackground: background }],
-        historyIndex: 0,
-        selectedElement: null,
-        isLoadingEditor: false,
-      });
-      set({ lastSavedData: JSON.stringify({ elements, canvasBackground: background, music, canvasWidth: card.canvasWidth ?? get().canvasWidth, canvasHeight: height, autoScroll, autoScrollSpeed, coverPageProps: card.settings?.coverPage ?? DEFAULT_COVER_PAGE_PROPS }) });
-    } catch (err) {
-      console.error('[loadCardData] Failed:', err);
-      set({ isLoadingEditor: false });
-    }
-  },
-
-  // ── Template Editor ────────────────────────────────────
-  loadTemplateData: async (templateId: string) => {
-    // mark loading state so UI can show a loading screen
-    set({ templateId, editorMode: 'template', isLoadingEditor: true });
-    try {
-      const template = await templatesEditorApi.getTemplateCanvas(templateId);
-      const elements = (template.blocks ?? []).map((block: any) => {
-        const base = {
-          id: block.id,
-          x: block.posX,
-          y: block.posY,
-          width: block.width,
-          height: block.height,
-          rotation: block.rotation,
-          zIndex: block.zIndex,
-          isSelected: false,
-          animationProps: block.style ?? undefined,
-        };
-        if (block.blockType === 'text') {
-          return { ...base, type: 'text' as const, textProps: block.content };
-        } else if (block.blockType === 'image') {
-          return { ...base, type: 'image' as const, imageProps: block.content };
-        } else if (block.blockType === 'shape') {
-          return { ...base, type: 'shape' as const, shapeProps: block.content };
-        } else if (block.blockType === 'countdown') {
-          return { ...base, type: 'countdown' as const, countdownProps: block.content };
-        } else if (block.blockType === 'map') {
-          return { ...base, type: 'map' as const, mapProps: block.content };
-        } else if (block.blockType === 'qr_code') {
-          return { ...base, type: 'qr_code' as const, qrGiftBoxProps: block.content };
-        } else if (block.blockType === 'calendar') {
-          return { ...base, type: 'calendar' as const, calendarProps: block.content };
-        } else if (block.blockType === 'gallery') {
-          return { ...base, type: 'album' as const, albumProps: block.content };
-        } else if (block.blockType === 'rsvp_form') {
-          return { ...base, type: 'form' as const, formProps: block.content };
-        } else if (block.blockType === 'button') {
-          return { ...base, type: 'button_contact' as const, buttonContactProps: block.content };
-        }
-        return { ...base, type: 'text' as const, textProps: block.content };
-      });
-
-      const background = template.background ?? get().canvasBackground;
-      let height = template.canvasHeight ?? template.background?.canvasHeight ?? get().canvasHeight;
-      // Auto-expand height if elements are out of bounds
-      if (elements.length > 0) {
-        const maxElementY = Math.max(...elements.map((el: any) => el.y + el.height));
-        if (maxElementY + 100 > height) {
-          height = maxElementY + 100;
-        }
-      }
-      const autoScroll = template.background?.autoScroll ?? false;
-      const autoScrollSpeed = template.background?.autoScrollSpeed ?? 50;
-      const music = template.background?.music ?? null;
-
-      set({
-        templateId,
-        editorMode: 'template',
-        elements,
-        canvasBackground: background,
-        music,
-        canvasWidth: template.canvasWidth ?? get().canvasWidth,
-        canvasHeight: height,
-        autoScroll,
-        autoScrollSpeed,
-        coverPageProps: template.background?.coverPage ?? DEFAULT_COVER_PAGE_PROPS,
-        history: [{ elements, canvasBackground: background }],
-        historyIndex: 0,
-        selectedElement: null,
-        autoSaveStatus: 'idle',
-        isLoadingEditor: false,
-      });
-      const mappedElements = get().elements;
-      set({ lastSavedData: JSON.stringify({ elements: mappedElements, canvasBackground: background, music, canvasWidth: template.canvasWidth ?? get().canvasWidth, canvasHeight: height, autoScroll, autoScrollSpeed, coverPageProps: template.background?.coverPage ?? DEFAULT_COVER_PAGE_PROPS }) });
-    } catch (err) {
-      console.error('[loadTemplateData] Failed:', err);
-      // ensure loading flag cleared on error
-      set({ isLoadingEditor: false });
-    }
-  },
-
-  saveTemplateNow: async () => {
-    const { templateId, elements, canvasBackground, music, canvasWidth, canvasHeight, autoScroll, autoScrollSpeed, coverPageProps, lastSavedData } = get();
-    if (!templateId) return;
-
-    const currentDataStr = JSON.stringify({ elements, canvasBackground, music, canvasWidth, canvasHeight, autoScroll, autoScrollSpeed, coverPageProps });
-    if (currentDataStr === lastSavedData) return;
-
-    set({ autoSaveStatus: 'saving' });
-    try {
-      const blocks: CanvasBlockPayload[] = elements.map((el) => ({
-        blockType:
-          el.type === 'text' ? 'text'
-            : el.type === 'image' ? 'image'
-              : el.type === 'shape' ? 'shape'
-                : el.type === 'countdown' ? 'countdown'
-                  : el.type === 'map' ? 'map'
-                    : el.type === 'qr_code' ? 'qr_code'
-                      : el.type === 'calendar' ? 'calendar'
-                        : el.type === 'album' ? 'gallery'
-                          : el.type === 'form' ? 'rsvp_form'
-                            : el.type === 'button_contact' ? 'button'
-                              : 'text',
-        posX: el.x,
-        posY: el.y,
-        width: el.width,
-        height: el.height,
-        rotation: el.rotation,
-        zIndex: el.zIndex,
-        content: (() => {
-          if (el.type === 'text') return el.textProps as object ?? {};
-          if (el.type === 'image') return el.imageProps as object ?? {};
-          if (el.type === 'shape') return el.shapeProps as object ?? {};
-          if (el.type === 'countdown') return el.countdownProps as object ?? {};
-          if (el.type === 'map') return el.mapProps as object ?? {};
-          if (el.type === 'qr_code') return el.qrGiftBoxProps as object ?? {};
-          if (el.type === 'calendar') return el.calendarProps as object ?? {};
-          if (el.type === 'album') return el.albumProps as object ?? {};
-          if (el.type === 'form') return el.formProps as object ?? {};
-          if (el.type === 'button_contact') return el.buttonContactProps as object ?? {};
-          return {};
-        })(),
-        style: el.animationProps ? (el.animationProps as object) : {},
-        isLocked: false,
-      }));
-
-      await templatesEditorApi.saveTemplateCanvas(templateId, {
-        blocks,
-        canvasWidth: get().canvasWidth,
-        background: {
-          ...(canvasBackground as object),
-          canvasHeight: get().canvasHeight,
-          autoScroll: get().autoScroll,
-          autoScrollSpeed: get().autoScrollSpeed,
-          coverPage: get().coverPageProps,
-          music: get().music,
-        },
-      });
-
-      // DB đã lưu xong → báo 'saved' ngay, không chờ thumbnail
-      set({ autoSaveStatus: 'saved', lastSavedData: currentDataStr });
-      setTimeout(() => {
-        if (get().autoSaveStatus === 'saved') set({ autoSaveStatus: 'idle' });
-      }, 3000);
-
-      // Capture & upload thumbnail NGẦM (fire-and-forget, không block UI)
-      void (async () => {
-        try {
-          const node = document.getElementById('editor-canvas-frame');
-          if (node) {
-            const canvas = await toCanvas(node, { cacheBust: true, useCORS: true, allowTaint: true } as any);
-            const blob = await new Promise<Blob | null>((resolve) => {
-              canvas.toBlob((b) => resolve(b), 'image/webp', 0.8);
-            });
-            if (blob) {
-              await templatesEditorApi.uploadTemplateThumbnail(templateId, blob);
-            }
-          }
-        } catch (thumbErr) {
-          console.warn('[saveTemplateNow] Thumbnail upload failed (non-critical):', thumbErr);
-        }
-      })();
-    } catch (err) {
-      console.error('[saveTemplateNow] Failed:', err);
-      set({ autoSaveStatus: 'error' });
-    }
-  },
-}));
-
-
+  }
+});

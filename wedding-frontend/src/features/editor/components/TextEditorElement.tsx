@@ -10,21 +10,20 @@ import { useEditorStore } from '../store/editorStore';
 interface TextEditorElementProps {
   element: CanvasElement;
   zoom: number;
+  readOnly?: boolean;
 }
 
-export function TextEditorElement({ element }: TextEditorElementProps) {
+export function TextEditorElement({ element, readOnly }: TextEditorElementProps) {
   const tp = element.textProps;
-  const { updateTextProp, pushHistory } = useEditorStore();
+  const { updateTextProp, pushHistory } = useEditorStore.getState();
   const [isEditing, setIsEditing] = useState(false);
-  const [tempText, setTempText] = useState(tp?.content ?? '');
+  const textBeforeEdit = useRef('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-
-  // Sync state when content changes externally
-  useEffect(() => {
-    if (!isEditing && tp?.content !== undefined) {
-      setTempText(tp.content);
-    }
-  }, [tp?.content, isEditing]);
+  const startEditing = () => {
+    if (readOnly) return;
+    textBeforeEdit.current = tp?.content ?? '';
+    setIsEditing(true);
+  };
 
   // Focus and select the textarea on editing activation
   useEffect(() => {
@@ -77,16 +76,16 @@ export function TextEditorElement({ element }: TextEditorElementProps) {
 
   const handleBlur = () => {
     setIsEditing(false);
-    if (tempText !== tp.content) {
-      updateTextProp(element.id, 'content', tempText);
-      pushHistory();
-    }
+    if (tp.content !== textBeforeEdit.current) pushHistory();
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.nativeEvent.isComposing) return;
     if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
       setIsEditing(false);
-      setTempText(tp.content); // Revert changes
+      updateTextProp(element.id, 'content', textBeforeEdit.current);
     }
   };
 
@@ -118,9 +117,10 @@ export function TextEditorElement({ element }: TextEditorElementProps) {
       <div className="canvas-text-el editing" style={style}>
         <textarea
           ref={textareaRef}
+          aria-label="Nội dung văn bản"
           style={textareaStyle}
-          value={tempText}
-          onChange={(e) => setTempText(e.target.value)}
+          value={tp.content ?? ''}
+          onChange={(e) => updateTextProp(element.id, 'content', e.target.value)}
           onBlur={handleBlur}
           onKeyDown={handleKeyDown}
           onMouseDown={(e) => e.stopPropagation()} // Stop text drag/select propagating to parent canvas element
@@ -177,7 +177,7 @@ export function TextEditorElement({ element }: TextEditorElementProps) {
         }}
         onDoubleClick={(e) => {
           e.stopPropagation();
-          setIsEditing(true);
+          startEditing();
         }}
       >
         <svg
@@ -221,7 +221,7 @@ export function TextEditorElement({ element }: TextEditorElementProps) {
       style={style}
       onDoubleClick={(e) => {
         e.stopPropagation();
-        setIsEditing(true);
+        startEditing();
       }}
     >
       {tp.content}

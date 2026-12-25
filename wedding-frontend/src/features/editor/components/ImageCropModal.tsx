@@ -1,3 +1,4 @@
+import { EditorDialog } from './EditorDialog';
 import React, { useState, useEffect, useRef } from 'react';
 import { useEditorStore } from '../store/editorStore';
 import type { ImageCropData, CanvasElement } from '../types/editor.types';
@@ -168,7 +169,7 @@ export function ImageCropModal() {
   };
 
   return (
-    <div className="crop-modal-overlay">
+    <EditorDialog label="Cắt ảnh" className="crop-modal-overlay" onClose={handleClose} closeOnBackdrop={false}>
       <div className="crop-modal-content">
         <div className="crop-modal-header">
           <h3>Cắt ảnh</h3>
@@ -249,6 +250,6 @@ export function ImageCropModal() {
           </div>
         </div>
       </div>
-    </div>
+    </EditorDialog>
   );
 }

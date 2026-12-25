@@ -1,6 +1,6 @@
 // src/admin/pages/LibraryElementsPage.tsx
 // Admin quản lý thư viện element: CRUD element + danh mục, upload file
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { Search, Upload, Trash2, Tag, Crown, Plus, Edit2, X, Check, FolderOpen, Eye, EyeOff, RefreshCw, Image as ImageIcon, Layers, ChevronRight } from 'lucide-react';
 import { adminApi, type LibraryElement, type ElementCategory } from '../api/adminApi';
 import { toast } from 'sonner';
@@ -60,6 +60,10 @@ function ElementModal({ element, categories, onClose, onSave }: ElementModalProp
   const [uploadingFile, setUploadingFile] = useState(false);
   const [savedElementId, setSavedElementId] = useState<string | null>(element?.id ?? null);
 
+  useEffect(() => () => {
+    if (previewUrl?.startsWith('blob:')) URL.revokeObjectURL(previewUrl);
+  }, [previewUrl]);
+
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -81,7 +85,7 @@ function ElementModal({ element, categories, onClose, onSave }: ElementModalProp
       };
 
       let savedEl: LibraryElement;
-      if (isEdit && savedElementId) {
+      if (savedElementId) {
         savedEl = await adminApi.updateLibraryElement(savedElementId, payload);
         toast.success('Đã cập nhật element');
       } else {
@@ -99,7 +103,7 @@ function ElementModal({ element, categories, onClose, onSave }: ElementModalProp
       }
 
       onSave();
-      if (!isEdit) onClose();
+      onClose();
     } catch (err: any) {
       const msg = err.response?.data?.message;
       toast.error(Array.isArray(msg) ? msg[0] : msg ?? 'Lỗi khi lưu element');
@@ -473,7 +477,9 @@ export function LibraryElementsPage() {
   const [showCategories, setShowCategories] = useState(false);
 
   // ── Data fetch ───────────────────────────────────────────────────────────────
-  const fetchData = async () => {
+  const latestRequest = useRef(0);
+  const fetchData = useCallback(async () => {
+    const request = ++latestRequest.current;
     setLoading(true);
     try {
       const params: any = { page, limit: LIMIT };
@@ -487,20 +493,25 @@ export function LibraryElementsPage() {
         adminApi.getLibraryElements(params),
         adminApi.getElementCategories(),
       ]);
+      if (request !== latestRequest.current) return;
+      if (!elRes.data.length && page > 1) setPage(Math.max(1, Math.ceil(elRes.pagination.total / LIMIT)));
       setElements(elRes.data);
       setTotal(elRes.pagination.total);
       setCategories(catRes);
     } catch {
-      toast.error('Lỗi tải dữ liệu');
+      if (request === latestRequest.current) toast.error('Lỗi tải dữ liệu');
     } finally {
-      setLoading(false);
+      if (request === latestRequest.current) setLoading(false);
     }
-  };
+  }, [search, typeFilter, categoryFilter, premiumFilter, statusFilter, page]);
 
   useEffect(() => {
     const t = setTimeout(fetchData, search ? 400 : 0);
-    return () => clearTimeout(t);
-  }, [search, typeFilter, categoryFilter, premiumFilter, statusFilter, page]);
+    return () => {
+      clearTimeout(t);
+      latestRequest.current++;
+    };
+  }, [fetchData, search]);
 
   // ── Actions ───────────────────────────────────────────────────────────────────
   const handleDelete = async (id: string, name: string) => {
@@ -689,7 +700,7 @@ export function LibraryElementsPage() {
           <div className="adm-pagination-btns">
             <button className="adm-page-btn" disabled={page <= 1} onClick={() => setPage(p => p - 1)}>‹</button>
             {Array.from({ length: Math.min(totalPages, 7) }, (_, i) => {
-              const p = i + 1;
+              const p = i + Math.max(1, Math.min(page - 3, totalPages - 6));
               return (
                 <button key={p} className={`adm-page-btn ${page === p ? 'active' : ''}`} onClick={() => setPage(p)}>{p}</button>
               );
@@ -771,6 +782,7 @@ function ElementCard({ element, onEdit, onDelete, onToggleStatus }: ElementCardP
       }}>
         {element.thumbnailUrl || element.fileUrl ? (
           <img
+            loading="lazy" decoding="async"
             src={element.thumbnailUrl || element.fileUrl}
             alt={element.name}
             style={{ width: '100%', height: '100%', objectFit: 'contain', padding: 8 }}

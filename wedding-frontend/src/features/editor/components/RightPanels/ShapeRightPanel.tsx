@@ -35,7 +35,7 @@ const LinkIcon = ({ linked, onClick }: { linked: boolean, onClick: () => void })
 );
 
 export function ShapeRightPanel({ element, activeTab, activeSection }: ShapeRightPanelProps) {
-  const { updateShapeProp, updateShapeProps, updateElementSize } = useEditorStore();
+  const { updateShapeProp, updateShapeProps, updateElementSize, pushHistory } = useEditorStore.getState();
   const [showColorPicker, setShowColorPicker] = useState(false);
   const [showBorderColorPicker, setShowBorderColorPicker] = useState(false);
   const [showShadowColorPicker, setShowShadowColorPicker] = useState(false);
@@ -53,20 +53,22 @@ export function ShapeRightPanel({ element, activeTab, activeSection }: ShapeRigh
       else if (type === 'triangle') updateElementSize(element.id, 150, 130);
       else if (type === 'circle') updateElementSize(element.id, 150, 150);
     }
+    pushHistory();
   };
 
   const handleBorderRadiusChange = (val: number, corner?: 'tl' | 'tr' | 'bl' | 'br') => {
     if (sp.borderRadiusLinked) {
-      updateShapeProp(element.id, 'borderRadiusTopLeft', val);
-      updateShapeProp(element.id, 'borderRadiusTopRight', val);
-      updateShapeProp(element.id, 'borderRadiusBottomLeft', val);
-      updateShapeProp(element.id, 'borderRadiusBottomRight', val);
+      updateShapeProps(element.id, {
+        borderRadiusTopLeft: val, borderRadiusTopRight: val,
+        borderRadiusBottomLeft: val, borderRadiusBottomRight: val,
+      });
     } else if (corner) {
       if (corner === 'tl') updateShapeProp(element.id, 'borderRadiusTopLeft', val);
       if (corner === 'tr') updateShapeProp(element.id, 'borderRadiusTopRight', val);
       if (corner === 'bl') updateShapeProp(element.id, 'borderRadiusBottomLeft', val);
       if (corner === 'br') updateShapeProp(element.id, 'borderRadiusBottomRight', val);
     }
+    pushHistory();
   };
 
   if (activeTab === 'effects') {
@@ -145,7 +147,7 @@ export function ShapeRightPanel({ element, activeTab, activeSection }: ShapeRigh
             min={0} max={100} step={0.5}
             onChange={(v) => {
                 updateElementSize(element.id, Number(element.width), v);
-                console.log('updateElementSize called', element.id, Number(element.width), v);
+
             }}
             displayVal={`${element.height.toFixed(1)}px`}
           />

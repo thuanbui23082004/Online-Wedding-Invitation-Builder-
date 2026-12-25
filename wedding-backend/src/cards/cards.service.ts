@@ -1,3 +1,4 @@
+import { patchCanvas, CanvasPatchDto } from '../canvas-patch';
 // src/cards/cards.service.ts
 import {
   BadRequestException,
@@ -19,21 +20,22 @@ import { BatchUpdateBlocksDto } from './dto/batch-update-blocks.dto';
 import { ReorderBlockDto, ReorderAction } from './dto/reorder-block.dto';
 import { SaveCanvasDto } from './dto/save-canvas.dto';
 
-// ΓöÇΓöÇ Tiß╗çn ├¡ch sinh slug ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+// ── Tiện ích sinh slug ───────────────────────────────────────────────────────
 function toSlugBase(text: string): string {
-  // Chuyß╗ân tiß║┐ng Viß╗çt v├á k├╜ tß╗▒ ─æß║╖c biß╗çt th├ánh slug Latin c╞í bß║ún
+  // Chuyển tiếng Việt và ký tự đặc biệt thành slug Latin cơ bản
   return text
     .toLowerCase()
     .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '') // bß╗Å dß║Ñu
-    .replace(/─æ/g, 'd')
-    .replace(/[^a-z0-9\s-]/g, '') // giß╗» lß║íi chß╗», sß╗æ, dß║Ñu c├ích, gß║ích ngang
+    .replace(/[\u0300-\u036f]/g, '') // bỏ dấu
+    .replace(/đ/g, 'd')
+    .replace(/[^a-z0-9\s-]/g, '') // giữ lại chữ, số, dấu cách, gạch ngang
     .trim()
-    .replace(/[\s-]+/g, '-'); // khoß║úng trß║»ng -> gß║ích ngang
+    .replace(/[\s-]+/g, '-')
+    .replace(/^-|-$/g, ''); // khoảng trắng -> gạch ngang
 }
 
 function randomSuffix(): string {
-  return Math.random().toString(36).substring(2, 7); // 5 k├╜ tß╗▒ ngß║½u nhi├¬n
+  return Math.random().toString(36).substring(2, 7); // 5 ký tự ngẫu nhiên
 }
 
 @Injectable()
@@ -41,42 +43,54 @@ export class CardsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly assetsService: AssetsService,
-  ) { }
+  ) {}
 
   // ============================================================
   // PRIVATE HELPERS
   // ============================================================
 
   /**
-   * Sinh slug duy nhß║Ñt tß╗½ title, tß╗▒ th├¬m suffix nß║┐u tr├╣ng.
-   * Thß╗¡ tß╗æi ─æa 5 lß║ºn tr╞░ß╗¢c khi b├ío lß╗ùi (tr╞░ß╗¥ng hß╗úp cß╗▒c hiß║┐m).
+   * Sinh slug duy nhất từ title, tự thêm suffix nếu trùng.
+   * Thử tối đa 5 lần trước khi báo lỗi (trường hợp cực hiếm).
    */
   private async generateUniqueSlug(title: string): Promise<string> {
     const base = toSlugBase(title) || 'thep';
     for (let attempt = 0; attempt < 5; attempt++) {
       const slug = attempt === 0 ? base : `${base}-${randomSuffix()}`;
-      const existing = await this.prisma.card.findUnique({ where: { slug } });
+      const existing = await this.prisma.card.findUnique({
+        where: { slug },
+        select: { id: true },
+      });
       if (!existing) return slug;
     }
-    // D├╣ng timestamp l├ám fallback an to├án tuyß╗çt ─æß╗æi
+    // Dùng timestamp làm fallback an toàn tuyệt đối
     return `${base}-${Date.now()}`;
   }
 
   /**
-   * Kiß╗âm tra card thuß╗Öc user ─æang request.
-   * N├⌐m ForbiddenException nß║┐u kh├┤ng phß║úi chß╗º sß╗ƒ hß╗»u.
+   * Kiểm tra card thuộc user đang request.
+   * Ném ForbiddenException nếu không phải chủ sở hữu.
    */
   private async verifyCardOwner(cardId: string, userId: string) {
-    const card = await this.prisma.card.findUnique({ where: { id: cardId } });
-    if (!card) throw new NotFoundException('Kh├┤ng t├¼m thß║Ñy thiß╗çp');
+    const card = await this.prisma.card.findUnique({
+      where: { id: cardId },
+      select: {
+        id: true,
+        userId: true,
+        viewCount: true,
+        publishedAt: true,
+        slug: true,
+      },
+    });
+    if (!card) throw new NotFoundException('Không tìm thấy thiệp');
     if (card.userId !== userId)
-      throw new ForbiddenException('Bß║ín kh├┤ng c├│ quyß╗ün thao t├íc thiß╗çp n├áy');
+      throw new ForbiddenException('Bạn không có quyền thao tác thiệp này');
     return card;
   }
 
   /**
-   * Kiß╗âm tra block thuß╗Öc ─æ├║ng cardId V├Ç cardId thuß╗Öc ─æ├║ng userId.
-   * 2 lß╗¢p kiß╗âm tra tr├ính IDOR (user A ─æo├ín blockId cß╗ºa user B).
+   * Kiểm tra block thuộc đúng cardId VÀ cardId thuộc đúng userId.
+   * 2 lớp kiểm tra tránh IDOR (user A đoán blockId của user B).
    */
   private async verifyBlockOwner(
     blockId: string,
@@ -86,10 +100,10 @@ export class CardsService {
     const block = await this.prisma.cardBlock.findUnique({
       where: { id: blockId },
     });
-    if (!block) throw new NotFoundException('Kh├┤ng t├¼m thß║Ñy block');
+    if (!block) throw new NotFoundException('Không tìm thấy block');
     if (block.cardId !== cardId)
-      throw new ForbiddenException('Block kh├┤ng thuß╗Öc thiß╗çp n├áy');
-    await this.verifyCardOwner(cardId, userId); // x├íc thß╗▒c th├¬m lß╗¢p 2
+      throw new ForbiddenException('Block không thuộc thiệp này');
+    await this.verifyCardOwner(cardId, userId); // xác thực thêm lớp 2
     return block;
   }
 
@@ -98,7 +112,7 @@ export class CardsService {
   // ============================================================
 
   /**
-   * Kiß╗âm tra slug hß╗úp lß╗ç v├á ch╞░a tß╗ôn tß║íi
+   * Kiểm tra slug hợp lệ và chưa tồn tại
    */
   async checkSlug(slug: string, excludeCardId?: string) {
     if (!slug || typeof slug !== 'string') return { isAvailable: false };
@@ -106,60 +120,44 @@ export class CardsService {
     if (excludeCardId) {
       query.id = { not: excludeCardId };
     }
-    const existing = await this.prisma.card.findFirst({ where: query });
+    const existing = await this.prisma.card.findFirst({
+      where: query,
+      select: { id: true },
+    });
     return { isAvailable: !existing };
   }
 
   /**
-   * Lß║Ñy thß╗æng k├¬ cß╗ºa mß╗Öt thiß╗çp (Chß╗ë chß╗º thiß╗çp)
+   * Lấy thống kê của một thiệp (Chỉ chủ thiệp)
    */
   async getCardStats(cardId: string, userId: string) {
     const card = await this.verifyCardOwner(cardId, userId);
 
-    const [
-      totalWishes,
-      totalRsvps,
-      totalGuestsInvited,
-      attendingGroom,
-      attendingBride,
-      notAttending,
-    ] = await Promise.all([
+    const [totalWishes, totalGuestsInvited, [stats]] = await Promise.all([
       this.prisma.wish.count({ where: { cardId } }),
-      this.prisma.rsvpResponse.count({ where: { cardId } }),
       this.prisma.guest.count({ where: { cardId } }),
-      this.prisma.rsvpResponse.count({
-        where: {
-          cardId,
-          attending: 'yes',
-          OR: [
-            { guest: { side: 'groom' } },
-            { note: { startsWith: 'Kh├ích nh├á trai' } }
-          ]
-        }
-      }),
-      this.prisma.rsvpResponse.count({
-        where: {
-          cardId,
-          attending: 'yes',
-          OR: [
-            { guest: { side: 'bride' } },
-            { note: { startsWith: 'Kh├ích nh├á g├íi' } }
-          ]
-        }
-      }),
-      this.prisma.rsvpResponse.count({
-        where: { cardId, attending: 'no' }
-      }),
+      this.prisma.$queryRaw<
+        {
+          totalRsvps: number;
+          totalAttendees: number;
+          attendingGroom: number;
+          attendingBride: number;
+          notAttending: number;
+        }[]
+      >`
+        SELECT count(*)::int AS "totalRsvps",
+          COALESCE(sum(r.num_attendees) FILTER (WHERE r.attending = 'yes'), 0)::int AS "totalAttendees",
+          COALESCE(sum(r.num_attendees) FILTER (WHERE r.attending = 'yes' AND COALESCE(g.side, r.side) = 'groom'), 0)::int AS "attendingGroom",
+          COALESCE(sum(r.num_attendees) FILTER (WHERE r.attending = 'yes' AND COALESCE(g.side, r.side) = 'bride'), 0)::int AS "attendingBride",
+          COALESCE(sum(r.num_attendees) FILTER (WHERE r.attending = 'no'), 0)::int AS "notAttending"
+        FROM rsvp_responses r LEFT JOIN guests g ON g.id = r.guest_id
+        WHERE r.card_id = ${cardId}::uuid`,
     ]);
-
     return {
       viewCount: card.viewCount,
       totalWishes,
-      totalRsvps,
       totalGuestsInvited,
-      attendingGroom,
-      attendingBride,
-      notAttending,
+      ...stats,
     };
   }
 
@@ -168,26 +166,45 @@ export class CardsService {
   // ============================================================
 
   /**
-   * Tß║ío thiß╗çp mß╗¢i.
-   * Nß║┐u c├│ templateId ΓåÆ clone to├án bß╗Ö TemplateBlock v├áo CardBlock trong 1 transaction.
-   * Nß║┐u kh├┤ng ΓåÆ tß║ío thiß╗çp trß║»ng.
+   * Tạo thiệp mới.
+   * Nếu có templateId → clone toàn bộ TemplateBlock vào CardBlock trong 1 transaction.
+   * Nếu không → tạo thiệp trắng.
    */
-  async createCard(dto: CreateCardDto, userId: string) {
+  async createCard(dto: CreateCardDto, userId: string, summary = false) {
     const slug = await this.generateUniqueSlug(dto.title);
 
     if (dto.templateId) {
-      // ΓöÇΓöÇ Tß║ío tß╗½ template ΓÇö wrapped trong transaction ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+      // ── Tạo từ template — wrapped trong transaction ──────────
       return this.prisma.$transaction(async (tx) => {
-        // Lß║Ñy template v├á to├án bß╗Ö block cß╗ºa n├│
-        const template = await tx.template.findUnique({
-          where: { id: dto.templateId },
-          include: { blocks: { orderBy: { zIndex: 'asc' } } },
-        });
-        if (!template) throw new NotFoundException('Kh├┤ng t├¼m thß║Ñy template');
-        if (template.status !== 'published')
-          throw new BadRequestException('Template ch╞░a ─æ╞░ß╗úc ph├ít h├ánh');
+        // Lock the template before copying its settings and blocks. A usage count is not an edit.
+        const [template] = await tx.$queryRaw<
+          {
+            background: Prisma.JsonValue;
+            canvasWidth: number;
+          }[]
+        >`
+          UPDATE templates SET use_count = use_count + 1
+          WHERE id = ${dto.templateId}::uuid AND status = 'published'
+          RETURNING background, canvas_width AS "canvasWidth"`;
+        if (!template) {
+          const exists = await tx.template.findUnique({
+            where: { id: dto.templateId },
+            select: { id: true },
+          });
+          if (!exists) throw new NotFoundException('Không tìm thấy template');
+          throw new BadRequestException('Template chưa được phát hành');
+        }
 
-        const templateBg = (template.background as any) || {};
+        const templateBg =
+          (template.background as Record<string, Prisma.InputJsonValue>) || {};
+        const {
+          canvasHeight,
+          autoScroll,
+          autoScrollSpeed,
+          coverPage,
+          music,
+          ...background
+        } = templateBg;
 
         // Tạo Card kế thừa background + canvasWidth từ template
         const card = await tx.card.create({
@@ -198,56 +215,34 @@ export class CardsService {
             title: dto.title,
             groomName: dto.groomName,
             brideName: dto.brideName,
-            background: template.background as Prisma.InputJsonValue,
+            background,
             settings: {
               canvasWidth: template.canvasWidth,
-              ...(templateBg.canvasHeight !== undefined && { canvasHeight: templateBg.canvasHeight }),
-              ...(templateBg.autoScroll !== undefined && { autoScroll: templateBg.autoScroll }),
-              ...(templateBg.autoScrollSpeed !== undefined && { autoScrollSpeed: templateBg.autoScrollSpeed }),
-              ...(templateBg.coverPage !== undefined && { coverPage: templateBg.coverPage }),
-              ...(templateBg.music !== undefined && { music: templateBg.music }),
+              canvasHeight,
+              autoScroll,
+              autoScrollSpeed,
+              coverPage,
+              music,
             },
           },
+          select: { id: true },
         });
 
-        // Clone tß╗½ng TemplateBlock ΓåÆ CardBlock
-        if (template.blocks.length > 0) {
-          await tx.cardBlock.createMany({
-            data: template.blocks.map((tb) => ({
-              cardId: card.id,
-              sourceTemplateBlockId: tb.id,
-              sourceElementId: tb.sourceElementId ?? undefined,
-              blockType: tb.blockType,
-              posX: tb.posX,
-              posY: tb.posY,
-              width: tb.width,
-              height: tb.height,
-              rotation: tb.rotation,
-              zIndex: tb.zIndex,
-              content: tb.content as Prisma.InputJsonValue,
-              style: tb.style as Prisma.InputJsonValue,
-              isLocked: tb.isLocked,
-            })),
-          });
-        }
-
-        // T─âng useCount + lß║Ñy card k├¿m blocks song song
-        const [, cardWithBlocks] = await Promise.all([
-          tx.template.update({
-            where: { id: dto.templateId },
-            data: { useCount: { increment: 1 } },
-          }),
-          tx.card.findUnique({
-            where: { id: card.id },
-            include: { blocks: { orderBy: { zIndex: 'asc' } } },
-          }),
-        ]);
-
-        return cardWithBlocks;
+        await tx.$executeRaw`
+          INSERT INTO card_blocks (card_id, source_template_block_id, source_element_id,
+            block_type, pos_x, pos_y, width, height, rotation, z_index, content, style, is_locked, updated_at)
+          SELECT ${card.id}::uuid, id, source_element_id,
+            block_type, pos_x, pos_y, width, height, rotation, z_index, content, style, is_locked, now()
+          FROM template_blocks WHERE template_id = ${dto.templateId}::uuid`;
+        if (summary) return { id: card.id };
+        return tx.card.findUniqueOrThrow({
+          where: { id: card.id },
+          include: { blocks: { orderBy: { zIndex: 'asc' } } },
+        });
       });
     }
 
-    // ΓöÇΓöÇ Tß║ío thiß╗çp trß║»ng (kh├┤ng c├│ template) ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+    // ── Tạo thiệp trắng (không có template) ──────────────────
     return this.prisma.card.create({
       data: {
         userId,
@@ -255,8 +250,8 @@ export class CardsService {
         title: dto.title,
         groomName: dto.groomName,
         brideName: dto.brideName,
-        background: { type: 'color', value: '#ffffff' },
-        settings: {},
+        background: { type: 'solid', color: '#ffffff' },
+        settings: { canvasWidth: 500, canvasHeight: 2000 },
       },
       include: { blocks: true },
     });
@@ -267,61 +262,34 @@ export class CardsService {
    * Title mới: "Bản sao của <title gốc>"
    * Slug mới: được sinh unique từ title mới.
    */
-  async duplicateCard(cardId: string, userId: string) {
-    // 1. Lấy card gốc kèm blocks (phải thuộc userId)
+  async duplicateCard(cardId: string, userId: string, summary = false) {
     const original = await this.prisma.card.findUnique({
-      where: { id: cardId },
-      include: { blocks: { orderBy: { zIndex: 'asc' } } },
+      where: { id: cardId, userId },
+      select: { title: true },
     });
     if (!original) throw new NotFoundException('Không tìm thấy thiệp');
-    if (original.userId !== userId)
-      throw new ForbiddenException('Bạn không có quyền nhân bản thiệp này');
+    const title = `Bản sao của ${original.title}`;
+    const slug = await this.generateUniqueSlug(title);
 
-    const newTitle = `Bản sao của ${original.title}`;
-    const newSlug = await this.generateUniqueSlug(newTitle);
-
+    // Copy potentially large JSON inside PostgreSQL, keeping the source consistent during the copy.
     return this.prisma.$transaction(async (tx) => {
-      // 2. Tạo card mới (draft, không công khai)
-      const newCard = await tx.card.create({
-        data: {
-          userId,
-          slug: newSlug,
-          title: newTitle,
-          groomName: original.groomName,
-          brideName: original.brideName,
-          background: original.background as Prisma.InputJsonValue,
-          settings: original.settings as Prisma.InputJsonValue,
-          templateId: original.templateId,
-          status: 'draft',
-          isPublic: false,
-        },
-      });
-
-      // 3. Clone toàn bộ blocks
-      if (original.blocks.length > 0) {
-        await tx.cardBlock.createMany({
-          data: original.blocks.map((block) => ({
-            cardId: newCard.id,
-            blockType: block.blockType,
-            posX: block.posX,
-            posY: block.posY,
-            width: block.width,
-            height: block.height,
-            rotation: block.rotation,
-            zIndex: block.zIndex,
-            content: block.content as Prisma.InputJsonValue,
-            style: block.style as Prisma.InputJsonValue,
-            isLocked: block.isLocked,
-            isVisible: block.isVisible,
-            sourceTemplateBlockId: block.sourceTemplateBlockId,
-            sourceElementId: block.sourceElementId,
-          })),
-        });
-      }
-
-      // 4. Trả về card mới kèm blocks
-      return tx.card.findUnique({
-        where: { id: newCard.id },
+      const [copy] = await tx.$queryRaw<{ id: string }[]>`
+        INSERT INTO cards (user_id, slug, title, groom_name, bride_name, background, settings,
+          template_id, status, is_public, updated_at)
+        SELECT user_id, ${slug}, ${title}, groom_name, bride_name, background, settings,
+          template_id, 'draft', false, now()
+        FROM cards WHERE id = ${cardId}::uuid AND user_id = ${userId}::uuid FOR SHARE
+        RETURNING id`;
+      if (!copy) throw new NotFoundException('Không tìm thấy thiệp');
+      await tx.$executeRaw`
+        INSERT INTO card_blocks (card_id, block_type, pos_x, pos_y, width, height, rotation, z_index,
+          content, style, is_locked, is_visible, source_template_block_id, source_element_id, updated_at)
+        SELECT ${copy.id}::uuid, block_type, pos_x, pos_y, width, height, rotation, z_index,
+          content, style, is_locked, is_visible, source_template_block_id, source_element_id, now()
+        FROM card_blocks WHERE card_id = ${cardId}::uuid`;
+      if (summary) return copy;
+      return tx.card.findUniqueOrThrow({
+        where: { id: copy.id },
         include: { blocks: { orderBy: { zIndex: 'asc' } } },
       });
     });
@@ -378,7 +346,7 @@ export class CardsService {
               thumbnailUrl: true,
             },
           },
-          _count: { select: { blocks: true } }, // ─æß║┐m sß╗æ block
+          _count: { select: { blocks: true } }, // đếm số block
         },
       }),
     ]);
@@ -394,117 +362,222 @@ export class CardsService {
     };
   }
 
-  /**
-   * Lß║Ñy chi tiß║┐t thiß╗çp + to├án bß╗Ö blocks (chß╗ë chß╗º sß╗ƒ hß╗»u).
-   */
+  // Dashboard and publish modal only need metadata.
+  async getCardSummary(cardId: string, userId: string) {
+    const [summary] = await this.prisma.$queryRaw<object[]>`
+      SELECT id, title, slug, status, is_public AS "isPublic", thumbnail_url AS "thumbnailUrl",
+        created_at AS "createdAt", updated_at AS "updatedAt",
+        jsonb_build_object('description', settings->'description', 'coverImage', settings->'coverImage') AS settings
+      FROM cards WHERE id = ${cardId}::uuid AND user_id = ${userId}::uuid`;
+    if (!summary) throw new NotFoundException('Không tìm thấy thiệp');
+    return summary;
+  }
+
   async getCardById(cardId: string, userId: string) {
     const card = await this.prisma.card.findUnique({
-      where: { id: cardId },
+      where: { id: cardId, userId },
       include: { blocks: { orderBy: { zIndex: 'asc' } } },
     });
-    if (!card) throw new NotFoundException('Kh├┤ng t├¼m thß║Ñy thiß╗çp');
+    if (!card) throw new NotFoundException('Không tìm thấy thiệp');
     if (card.userId !== userId)
-      throw new ForbiddenException('Bß║ín kh├┤ng c├│ quyß╗ün xem thiß╗çp n├áy');
+      throw new ForbiddenException('Bạn không có quyền xem thiệp này');
     return card;
   }
 
   /**
-   * Xem thiß╗çp c├┤ng khai qua slug ΓÇö kh├┤ng cß║ºn ─æ─âng nhß║¡p.
-   * Kiß╗âm tra: published + isPublic + ch╞░a hß║┐t hß║ín + mß║¡t khß║⌐u (nß║┐u c├│).
+   * Xem thiệp công khai qua slug — không cần đăng nhập.
+   * Kiểm tra: published + isPublic + chưa hết hạn + mật khẩu (nếu có).
    */
-  async getPublicCardBySlug(slug: string, password?: string) {
-    const card = await this.prisma.card.findUnique({
-      where: { slug },
-      include: { blocks: { orderBy: { zIndex: 'asc' } } },
-    });
-    if (!card) throw new NotFoundException('Kh├┤ng t├¼m thß║Ñy thiß╗çp');
-    if (card.status !== CardStatus.published)
-      throw new NotFoundException('Thiß╗çp ch╞░a ─æ╞░ß╗úc ph├ít h├ánh');
-    if (!card.isPublic)
-      throw new ForbiddenException('Thiß╗çp n├áy kh├┤ng c├┤ng khai');
-    if (card.expiresAt && new Date() > card.expiresAt)
-      throw new ForbiddenException('Thiß╗çp ─æ├ú hß║┐t hß║ín');
+  async getShareMetadata(slug: string) {
+    const [result] = await this.prisma.$queryRaw<
+      {
+        title: string;
+        thumbnailUrl: string | null;
+        description: string | null;
+        coverImage: string | null;
+      }[]
+    >`
+      SELECT title, thumbnail_url AS "thumbnailUrl", settings->>'description' AS description,
+        settings->>'coverImage' AS "coverImage"
+      FROM cards WHERE slug = ${slug} AND status = 'published' AND is_public
+        AND (access_password IS NULL OR access_password = '')
+        AND (expires_at IS NULL OR expires_at > now())`;
+    if (!result) throw new NotFoundException('Không tìm thấy thiệp công khai');
+    return result;
+  }
 
-    // Kiß╗âm tra mß║¡t khß║⌐u nß║┐u thiß╗çp c├│ ─æß║╖t mß║¡t khß║⌐u
-    if (card.accessPassword) {
-      if (!password) throw new ForbiddenException('Thiß╗çp n├áy y├¬u cß║ºu mß║¡t khß║⌐u');
-      const isMatch = await bcrypt.compare(password, card.accessPassword);
-      if (!isMatch) throw new ForbiddenException('Mß║¡t khß║⌐u kh├┤ng ─æ├║ng');
+  async getPublicCardBySlug(slug: string, password?: string) {
+    // Most invitations are open. Do not fetch their hidden blocks or internal references.
+    const readVisible = (access: Prisma.CardWhereInput) =>
+      this.prisma.card.findUnique({
+        where: {
+          slug,
+          status: CardStatus.published,
+          isPublic: true,
+          AND: [
+            { OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
+            access,
+          ],
+        },
+        select: {
+          id: true,
+          slug: true,
+          title: true,
+          groomName: true,
+          brideName: true,
+          thumbnailUrl: true,
+          background: true,
+          settings: true,
+          blocks: {
+            where: { isVisible: true },
+            orderBy: { zIndex: 'asc' },
+            select: {
+              id: true,
+              blockType: true,
+              content: true,
+              style: true,
+              posX: true,
+              posY: true,
+              width: true,
+              height: true,
+              rotation: true,
+              zIndex: true,
+              isLocked: true,
+            },
+          },
+        },
+      });
+
+    let card = await readVisible({
+      OR: [{ accessPassword: null }, { accessPassword: '' }],
+    });
+    if (!card) {
+      const info = await this.prisma.card.findUnique({
+        where: { slug, status: CardStatus.published },
+        select: {
+          id: true,
+          accessPassword: true,
+          isPublic: true,
+          expiresAt: true,
+        },
+      });
+      if (!info) throw new NotFoundException('Không tìm thấy thiệp');
+      if (!info.isPublic || (info.expiresAt && info.expiresAt <= new Date()))
+        throw new ForbiddenException('Thiệp chưa công khai hoặc đã hết hạn');
+      if (!info.accessPassword)
+        throw new NotFoundException('Không tìm thấy thiệp');
+      if (!password || !(await bcrypt.compare(password, info.accessPassword))) {
+        throw new ForbiddenException({
+          statusCode: 403,
+          code: 'CARD_PASSWORD_REQUIRED',
+          message: password
+            ? 'Mật khẩu không đúng'
+            : 'Thiệp này yêu cầu mật khẩu',
+        });
+      }
+      card = await readVisible({
+        id: info.id,
+        accessPassword: info.accessPassword,
+      });
+      if (!card) throw new NotFoundException('Không tìm thấy thiệp');
     }
 
-    // Ghi l╞░ß╗út xem bß║Ñt ─æß╗ông bß╗Ö (kh├┤ng block response)
-    this.prisma.card
-      .update({ where: { id: card.id }, data: { viewCount: { increment: 1 } } })
-      .catch(() => { });
-
-    // Trß║ú vß╗ü card nh╞░ng ß║⌐n accessPassword
-    const { accessPassword: _, ...safeCard } = card;
-    return safeCard;
+    // A view must not update the last edit time or reorder the owner's dashboard.
+    this.prisma
+      .$executeRaw`UPDATE cards SET view_count = view_count + 1 WHERE id = ${card.id}::uuid`.catch(
+      () => {},
+    );
+    return card;
   }
 
   /**
-   * Cß║¡p nhß║¡t th├┤ng tin thiß╗çp.
-   * Tß╗▒ set publishedAt nß║┐u chuyß╗ân status sang published lß║ºn ─æß║ºu.
+   * Cập nhật thông tin thiệp.
+   * Tự set publishedAt nếu chuyển status sang published lần đầu.
    */
   async updateCard(cardId: string, userId: string, dto: UpdateCardDto) {
     const card = await this.verifyCardOwner(cardId, userId);
 
+    if (dto.slug !== undefined && dto.slug !== card.slug) {
+      if (
+        !/^[a-z0-9]+(?:-[a-z0-9]+)*$/i.test(dto.slug) ||
+        dto.slug.length > 255
+      ) {
+        throw new BadRequestException(
+          'Đường dẫn chỉ dùng chữ không dấu, số và dấu gạch ngang',
+        );
+      }
+      const { isAvailable } = await this.checkSlug(dto.slug, cardId);
+      if (!isAvailable)
+        throw new BadRequestException('Đường dẫn thiệp đã được sử dụng');
+    }
+
     let hashedPassword: string | undefined;
     if (dto.accessPassword !== undefined) {
-      // Nß║┐u truyß╗ün chuß╗ùi rß╗ùng ΓåÆ xo├í mß║¡t khß║⌐u
+      // Nếu truyền chuỗi rỗng → xoá mật khẩu
       hashedPassword =
         dto.accessPassword === ''
           ? undefined
           : await bcrypt.hash(dto.accessPassword, 10);
     }
 
-    // Tß╗▒ set publishedAt khi publish lß║ºn ─æß║ºu
+    // Tự set publishedAt khi publish lần đầu
     const publishedAt =
       dto.status === CardStatus.published && !card.publishedAt
         ? new Date()
         : undefined;
 
-    return this.prisma.card.update({
-      where: { id: cardId },
-      data: {
-        ...(dto.title !== undefined && { title: dto.title }),
-        ...(dto.slug !== undefined && { slug: dto.slug }),
-        ...(dto.groomName !== undefined && { groomName: dto.groomName }),
-        ...(dto.brideName !== undefined && { brideName: dto.brideName }),
-        ...(dto.background !== undefined && {
-          background: dto.background,
-        }),
-        ...(dto.settings !== undefined && {
-          settings: dto.settings,
-        }),
-        ...(dto.status !== undefined && { status: dto.status }),
-        ...(dto.isPublic !== undefined && { isPublic: dto.isPublic }),
-        ...(dto.accessPassword !== undefined && {
-          accessPassword: hashedPassword ?? null,
-        }),
-        ...(dto.expiresAt !== undefined && {
-          expiresAt: new Date(dto.expiresAt),
-        }),
-        ...(publishedAt && { publishedAt }),
-      },
+    return this.prisma.$transaction(async (tx) => {
+      if (dto.settings !== undefined) {
+        await tx.$executeRaw`UPDATE cards SET settings = settings || ${JSON.stringify(dto.settings)}::jsonb,
+          updated_at = clock_timestamp() WHERE id = ${cardId}::uuid AND user_id = ${userId}::uuid`;
+      }
+      return tx.card.update({
+        where: { id: cardId },
+        data: {
+          ...(dto.title !== undefined && { title: dto.title }),
+          ...(dto.slug !== undefined && { slug: dto.slug }),
+          ...(dto.groomName !== undefined && { groomName: dto.groomName }),
+          ...(dto.brideName !== undefined && { brideName: dto.brideName }),
+          ...(dto.background !== undefined && {
+            background: dto.background,
+          }),
+          ...(dto.status !== undefined && { status: dto.status }),
+          ...(dto.isPublic !== undefined && { isPublic: dto.isPublic }),
+          ...(dto.accessPassword !== undefined && {
+            accessPassword: hashedPassword ?? null,
+          }),
+          ...(dto.expiresAt !== undefined && {
+            expiresAt: new Date(dto.expiresAt),
+          }),
+          ...(publishedAt && { publishedAt }),
+        },
+        select: {
+          id: true,
+          slug: true,
+          title: true,
+          status: true,
+          isPublic: true,
+          updatedAt: true,
+        },
+      });
     });
   }
 
   /**
-   * X├│a cß╗⌐ng thiß╗çp (cascade x├│a lu├┤n CardBlock theo schema).
-   * ─Éß╗ü xuß║Ñt cß║ú 2 c├ích:
-   *   - Soft delete: ─æß╗òi status ΓåÆ archived (an to├án, kh├┤i phß╗Ñc ─æ╞░ß╗úc)
-   *   - Hard delete: x├│a khß╗Åi DB lu├┤n (d├╣ng h├ám n├áy)
-   * FE gß╗ìi h├ám n├áo t├╣y theo nhu cß║ºu.
+   * Xóa cứng thiệp (cascade xóa luôn CardBlock theo schema).
+   * Đề xuất cả 2 cách:
+   *   - Soft delete: đổi status → archived (an toàn, khôi phục được)
+   *   - Hard delete: xóa khỏi DB luôn (dùng hàm này)
+   * FE gọi hàm nào tùy theo nhu cầu.
    */
   async deleteCard(cardId: string, userId: string) {
     await this.verifyCardOwner(cardId, userId);
     await this.prisma.card.delete({ where: { id: cardId } });
-    return { message: '─É├ú x├│a thiß╗çp th├ánh c├┤ng' };
+    return { message: 'Đã xóa thiệp thành công' };
   }
 
   /**
-   * Soft delete: chuyß╗ân thiß╗çp sang archived thay v├¼ x├│a cß╗⌐ng.
+   * Soft delete: chuyển thiệp sang archived thay vì xóa cứng.
    */
   async archiveCard(cardId: string, userId: string) {
     await this.verifyCardOwner(cardId, userId);
@@ -519,13 +592,13 @@ export class CardsService {
   // ============================================================
 
   /**
-   * Tß║ío 1 block mß╗¢i tr├¬n canvas.
+   * Tạo 1 block mới trên canvas.
    */
   async createBlock(cardId: string, userId: string, dto: CreateCardBlockDto) {
-    // X├íc thß╗▒c card thuß╗Öc user
+    // Xác thực card thuộc user
     await this.verifyCardOwner(cardId, userId);
 
-    // T├¡nh zIndex tß╗▒ ─æß╗Öng nß║┐u kh├┤ng truyß╗ün: ─æß║╖t l├¬n tr├¬n c├╣ng hiß╗çn tß║íi
+    // Tính zIndex tự động nếu không truyền: đặt lên trên cùng hiện tại
     let zIndex = dto.zIndex;
     if (zIndex === undefined || zIndex === 0) {
       const maxBlock = await this.prisma.cardBlock.findFirst({
@@ -553,7 +626,7 @@ export class CardsService {
   }
 
   /**
-   * Cß║¡p nhß║¡t 1 block (drag, resize, xoay, ─æß╗òi nß╗Öi dung...).
+   * Cập nhật 1 block (drag, resize, xoay, đổi nội dung...).
    */
   async updateBlock(
     cardId: string,
@@ -585,28 +658,28 @@ export class CardsService {
   }
 
   /**
-   * Cß║¡p nhß║¡t nhiß╗üu block c├╣ng l├║c trong 1 transaction.
-   * D├╣ng cho multi-select drag, paste nh├│m, undo-redo h├áng loß║ít.
+   * Cập nhật nhiều block cùng lúc trong 1 transaction.
+   * Dùng cho multi-select drag, paste nhóm, undo-redo hàng loạt.
    */
   async batchUpdateBlocks(
     cardId: string,
     userId: string,
     dto: BatchUpdateBlocksDto,
   ) {
-    // X├íc thß╗▒c card thuß╗Öc user
+    // Xác thực card thuộc user
     await this.verifyCardOwner(cardId, userId);
 
-    // X├íc thß╗▒c tß║Ñt cß║ú block ─æß╗üu thuß╗Öc card n├áy (tr├ính IDOR)
+    // Xác thực tất cả block đều thuộc card này (tránh IDOR)
     const blockIds = dto.blocks.map((b) => b.id);
     const existingBlocks = await this.prisma.cardBlock.findMany({
       where: { id: { in: blockIds }, cardId },
       select: { id: true },
     });
     if (existingBlocks.length !== blockIds.length) {
-      throw new ForbiddenException('Mß╗Öt sß╗æ block kh├┤ng thuß╗Öc thiß╗çp n├áy');
+      throw new ForbiddenException('Một số block không thuộc thiệp này');
     }
 
-    // Chß║íy to├án bß╗Ö update trong 1 transaction
+    // Chạy toàn bộ update trong 1 transaction
     return this.prisma.$transaction(
       dto.blocks.map((item) =>
         this.prisma.cardBlock.update({
@@ -633,16 +706,16 @@ export class CardsService {
   }
 
   /**
-   * X├│a 1 block khß╗Åi canvas.
+   * Xóa 1 block khỏi canvas.
    */
   async deleteBlock(cardId: string, blockId: string, userId: string) {
     await this.verifyBlockOwner(blockId, cardId, userId);
     await this.prisma.cardBlock.delete({ where: { id: blockId } });
-    return { message: '─É├ú x├│a block th├ánh c├┤ng' };
+    return { message: 'Đã xóa block thành công' };
   }
 
   /**
-   * Thay ─æß╗òi thß╗⌐ tß╗▒ lß╗¢p (zIndex) cß╗ºa block.
+   * Thay đổi thứ tự lớp (zIndex) của block.
    * action: front/back/forward/backward
    */
   async reorderBlock(
@@ -653,7 +726,7 @@ export class CardsService {
   ) {
     const block = await this.verifyBlockOwner(blockId, cardId, userId);
 
-    // Lß║Ñy to├án bß╗Ö blocks cß╗ºa card, sß║»p xß║┐p theo zIndex
+    // Lấy toàn bộ blocks của card, sắp xếp theo zIndex
     const allBlocks = await this.prisma.cardBlock.findMany({
       where: { cardId },
       orderBy: { zIndex: 'asc' },
@@ -667,33 +740,33 @@ export class CardsService {
 
     switch (dto.action) {
       case ReorderAction.FRONT:
-        // ─Éß║╖t l├¬n tr├¬n c├╣ng: zIndex = max + 1
+        // Đặt lên trên cùng: zIndex = max + 1
         newZIndex = sorted[sorted.length - 1].zIndex + 1;
         break;
       case ReorderAction.BACK:
-        // ─Éß║╖t xuß╗æng d╞░ß╗¢i c├╣ng: zIndex = min - 1 (tß╗æi thiß╗âu 0)
+        // Đặt xuống dưới cùng: zIndex = min - 1 (tối thiểu 0)
         newZIndex = Math.max(0, sorted[0].zIndex - 1);
         break;
       case ReorderAction.FORWARD:
-        // L├¬n 1 lß╗¢p: ho├ín ─æß╗òi zIndex vß╗¢i block ph├¡a tr├¬n
-        if (idx === sorted.length - 1) return block; // ─æ├ú tr├¬n c├╣ng
+        // Lên 1 lớp: hoán đổi zIndex với block phía trên
+        if (idx === sorted.length - 1) return block; // đã trên cùng
         newZIndex = sorted[idx + 1].zIndex;
         await this.prisma.cardBlock.update({
           where: { id: sorted[idx + 1].id },
-          data: { zIndex: sorted[idx].zIndex }, // block ph├¡a tr├¬n xuß╗æng
+          data: { zIndex: sorted[idx].zIndex }, // block phía trên xuống
         });
         break;
       case ReorderAction.BACKWARD:
-        // Xuß╗æng 1 lß╗¢p: ho├ín ─æß╗òi zIndex vß╗¢i block ph├¡a d╞░ß╗¢i
-        if (idx === 0) return block; // ─æ├ú d╞░ß╗¢i c├╣ng
+        // Xuống 1 lớp: hoán đổi zIndex với block phía dưới
+        if (idx === 0) return block; // đã dưới cùng
         newZIndex = sorted[idx - 1].zIndex;
         await this.prisma.cardBlock.update({
           where: { id: sorted[idx - 1].id },
-          data: { zIndex: sorted[idx].zIndex }, // block ph├¡a d╞░ß╗¢i l├¬n
+          data: { zIndex: sorted[idx].zIndex }, // block phía dưới lên
         });
         break;
       default:
-        throw new BadRequestException('Action kh├┤ng hß╗úp lß╗ç');
+        throw new BadRequestException('Action không hợp lệ');
     }
 
     return this.prisma.cardBlock.update({
@@ -703,17 +776,17 @@ export class CardsService {
   }
 
   // ============================================================
-  // 3. SAVE CANVAS (30s auto-save)
+  // 3. LEGACY FULL CANVAS SAVE
   // ============================================================
 
   /**
-   * Endpoint l╞░u to├án bß╗Ö canvas mß╗ùi 30s.
-   * Pattern: FE gß╗¡i to├án bß╗Ö danh s├ích blocks hiß╗çn tß║íi.
-   * Backend sync theo c├ích:
-   *   - Block c├│ id hß╗úp lß╗ç UUID ΓåÆ UPDATE
-   *   - Block c├│ id tß║ím (el-xxx) hoß║╖c kh├┤ng c├│ id ΓåÆ CREATE
-   *   - Block c├│ trong DB nh╞░ng kh├┤ng c├│ trong payload ΓåÆ DELETE (─æ├ú bß╗ï FE x├│a)
-   * To├án bß╗Ö nß║▒m trong 1 transaction ─æß╗â ─æß║úm bß║úo atomic.
+   * Endpoint lưu toàn bộ canvas mỗi 30s.
+   * Pattern: FE gửi toàn bộ danh sách blocks hiện tại.
+   * Backend sync theo cách:
+   *   - Block có id hợp lệ UUID → UPDATE
+   *   - Block có id tạm (el-xxx) hoặc không có id → CREATE
+   *   - Block có trong DB nhưng không có trong payload → DELETE (đã bị FE xóa)
+   * Toàn bộ nằm trong 1 transaction để đảm bảo atomic.
    */
   async saveCanvas(cardId: string, userId: string, dto: SaveCanvasDto) {
     await this.verifyCardOwner(cardId, userId);
@@ -723,14 +796,14 @@ export class CardsService {
 
     return this.prisma.$transaction(
       async (tx) => {
-        // Query 1: lß║Ñy existing IDs
+        // Query 1: lấy existing IDs
         const existingBlocks = await tx.cardBlock.findMany({
           where: { cardId },
           select: { id: true },
         });
         const existingIds = new Set(existingBlocks.map((b) => b.id));
 
-        // Ph├ón loß║íi
+        // Phân loại
         const toUpdate: typeof dto.blocks = [];
         const toCreate: typeof dto.blocks = [];
         const payloadIds = new Set<string>();
@@ -747,57 +820,123 @@ export class CardsService {
 
         const toDelete = [...existingIds].filter((id) => !payloadIds.has(id));
 
-        // Chß║íy song song: UPDATE bulk + CREATE bulk + DELETE + UPDATE card
+        // Chạy song song: UPDATE bulk + CREATE bulk + DELETE + UPDATE card
         await Promise.all([
-          // Query 2: UPDATE tß║Ñt cß║ú blocks bß║▒ng 1 raw SQL CASE WHEN
+          // Query 2: UPDATE tất cả blocks bằng 1 raw SQL CASE WHEN
           toUpdate.length > 0
             ? tx.$executeRaw`
             UPDATE "card_blocks" SET
-              "block_type"  = CASE "id" ${Prisma.join(toUpdate.map((b) => Prisma.sql`WHEN ${b.id}::uuid THEN ${b.blockType}::"BlockType"`), ' ')} END,
-              "pos_x"       = CASE "id" ${Prisma.join(toUpdate.map((b) => Prisma.sql`WHEN ${b.id}::uuid THEN ${b.posX ?? 0}::float`), ' ')} END,
-              "pos_y"       = CASE "id" ${Prisma.join(toUpdate.map((b) => Prisma.sql`WHEN ${b.id}::uuid THEN ${b.posY ?? 0}::float`), ' ')} END,
-              "width"      = CASE "id" ${Prisma.join(toUpdate.map((b) => Prisma.sql`WHEN ${b.id}::uuid THEN ${b.width ?? 100}::float`), ' ')} END,
-              "height"     = CASE "id" ${Prisma.join(toUpdate.map((b) => Prisma.sql`WHEN ${b.id}::uuid THEN ${b.height ?? 100}::float`), ' ')} END,
-              "rotation"   = CASE "id" ${Prisma.join(toUpdate.map((b) => Prisma.sql`WHEN ${b.id}::uuid THEN ${b.rotation ?? 0}::float`), ' ')} END,
-              "z_index"     = CASE "id" ${Prisma.join(toUpdate.map((b) => Prisma.sql`WHEN ${b.id}::uuid THEN ${b.zIndex ?? 0}::int`), ' ')} END,
-              "is_locked"   = CASE "id" ${Prisma.join(toUpdate.map((b) => Prisma.sql`WHEN ${b.id}::uuid THEN ${b.isLocked ?? false}::boolean`), ' ')} END,
-              "is_visible"  = CASE "id" ${Prisma.join(toUpdate.map((b) => Prisma.sql`WHEN ${b.id}::uuid THEN ${b.isVisible ?? true}::boolean`), ' ')} END,
-              "content"    = CASE "id" ${Prisma.join(toUpdate.map((b) => Prisma.sql`WHEN ${b.id}::uuid THEN ${JSON.stringify(b.content ?? {})}::jsonb`), ' ')} END,
-              "style"      = CASE "id" ${Prisma.join(toUpdate.map((b) => Prisma.sql`WHEN ${b.id}::uuid THEN ${JSON.stringify(b.style ?? {})}::jsonb`), ' ')} END,
+              "block_type"  = CASE "id" ${Prisma.join(
+                toUpdate.map(
+                  (b) =>
+                    Prisma.sql`WHEN ${b.id}::uuid THEN ${b.blockType}::"BlockType"`,
+                ),
+                ' ',
+              )} END,
+              "pos_x"       = CASE "id" ${Prisma.join(
+                toUpdate.map(
+                  (b) =>
+                    Prisma.sql`WHEN ${b.id}::uuid THEN ${b.posX ?? 0}::float`,
+                ),
+                ' ',
+              )} END,
+              "pos_y"       = CASE "id" ${Prisma.join(
+                toUpdate.map(
+                  (b) =>
+                    Prisma.sql`WHEN ${b.id}::uuid THEN ${b.posY ?? 0}::float`,
+                ),
+                ' ',
+              )} END,
+              "width"      = CASE "id" ${Prisma.join(
+                toUpdate.map(
+                  (b) =>
+                    Prisma.sql`WHEN ${b.id}::uuid THEN ${b.width ?? 100}::float`,
+                ),
+                ' ',
+              )} END,
+              "height"     = CASE "id" ${Prisma.join(
+                toUpdate.map(
+                  (b) =>
+                    Prisma.sql`WHEN ${b.id}::uuid THEN ${b.height ?? 100}::float`,
+                ),
+                ' ',
+              )} END,
+              "rotation"   = CASE "id" ${Prisma.join(
+                toUpdate.map(
+                  (b) =>
+                    Prisma.sql`WHEN ${b.id}::uuid THEN ${b.rotation ?? 0}::float`,
+                ),
+                ' ',
+              )} END,
+              "z_index"     = CASE "id" ${Prisma.join(
+                toUpdate.map(
+                  (b) =>
+                    Prisma.sql`WHEN ${b.id}::uuid THEN ${b.zIndex ?? 0}::int`,
+                ),
+                ' ',
+              )} END,
+              "is_locked"   = CASE "id" ${Prisma.join(
+                toUpdate.map(
+                  (b) =>
+                    Prisma.sql`WHEN ${b.id}::uuid THEN ${b.isLocked ?? false}::boolean`,
+                ),
+                ' ',
+              )} END,
+              "is_visible"  = CASE "id" ${Prisma.join(
+                toUpdate.map(
+                  (b) =>
+                    Prisma.sql`WHEN ${b.id}::uuid THEN ${b.isVisible ?? true}::boolean`,
+                ),
+                ' ',
+              )} END,
+              "content"    = CASE "id" ${Prisma.join(
+                toUpdate.map(
+                  (b) =>
+                    Prisma.sql`WHEN ${b.id}::uuid THEN ${JSON.stringify(b.content ?? {})}::jsonb`,
+                ),
+                ' ',
+              )} END,
+              "style"      = CASE "id" ${Prisma.join(
+                toUpdate.map(
+                  (b) =>
+                    Prisma.sql`WHEN ${b.id}::uuid THEN ${JSON.stringify(b.style ?? {})}::jsonb`,
+                ),
+                ' ',
+              )} END,
               "updated_at"  = now()
             WHERE "id" IN (${Prisma.join(toUpdate.map((b) => Prisma.sql`${b.id}::uuid`))})
               AND "card_id" = ${cardId}::uuid
           `
             : Promise.resolve(),
 
-          // Query 3: CREATE tß║Ñt cß║ú blocks mß╗¢i bß║▒ng 1 createMany
+          // Query 3: CREATE tất cả blocks mới bằng 1 createMany
           toCreate.length > 0
             ? tx.cardBlock.createMany({
-              data: toCreate.map((block) => ({
-                cardId,
-                blockType: block.blockType,
-                posX: block.posX ?? 0,
-                posY: block.posY ?? 0,
-                width: block.width ?? 100,
-                height: block.height ?? 100,
-                rotation: block.rotation ?? 0,
-                zIndex: block.zIndex ?? 0,
-                content: block.content ?? {},
-                style: block.style ?? {},
-                isLocked: block.isLocked ?? false,
-                isVisible: block.isVisible ?? true,
-                sourceElementId: block.sourceElementId,
-                sourceTemplateBlockId: block.sourceTemplateBlockId,
-              })),
-              skipDuplicates: true,
-            })
+                data: toCreate.map((block) => ({
+                  cardId,
+                  blockType: block.blockType,
+                  posX: block.posX ?? 0,
+                  posY: block.posY ?? 0,
+                  width: block.width ?? 100,
+                  height: block.height ?? 100,
+                  rotation: block.rotation ?? 0,
+                  zIndex: block.zIndex ?? 0,
+                  content: block.content ?? {},
+                  style: block.style ?? {},
+                  isLocked: block.isLocked ?? false,
+                  isVisible: block.isVisible ?? true,
+                  sourceElementId: block.sourceElementId,
+                  sourceTemplateBlockId: block.sourceTemplateBlockId,
+                })),
+                skipDuplicates: true,
+              })
             : Promise.resolve(),
 
-          // Query 4: DELETE blocks ─æ├ú x├│a ß╗ƒ FE
+          // Query 4: DELETE blocks đã xóa ở FE
           toDelete.length > 0
             ? tx.cardBlock.deleteMany({
-              where: { id: { in: toDelete }, cardId },
-            })
+                where: { id: { in: toDelete }, cardId },
+              })
             : Promise.resolve(),
 
           // Query 5: UPDATE card background + settings
@@ -814,14 +953,14 @@ export class CardsService {
           }),
         ]);
 
-        // Query 6: trß║ú vß╗ü kß║┐t quß║ú mß╗¢i nhß║Ñt
+        // Query 6: trả về kết quả mới nhất
         return tx.card.findUnique({
           where: { id: cardId },
           include: { blocks: { orderBy: { zIndex: 'asc' } } },
         });
       },
       {
-        timeout: 10000, // t─âng nhß║╣ cho an to├án, thß╗▒c tß║┐ 6 queries xong rß║Ñt nhanh
+        timeout: 10000, // tăng nhẹ cho an toàn, thực tế 6 queries xong rất nhanh
         maxWait: 5000,
       },
     );
@@ -832,27 +971,36 @@ export class CardsService {
   // ============================================================
 
   /**
-   * Upload thumbnail cho thiß╗çp
+   * Upload thumbnail cho thiệp
    */
+  patchCanvas(id: string, userId: string, dto: CanvasPatchDto) {
+    return patchCanvas(this.prisma, { kind: 'card', id, userId }, dto);
+  }
+
   async uploadCardThumbnail(
-    cardId: string,
+    id: string,
     file: Express.Multer.File,
     userId: string,
   ) {
-    const card = await this.verifyCardOwner(cardId, userId);
-
-    if (card.thumbnailUrl) {
-      await this.assetsService.deleteAssetByUrlSafe(card.thumbnailUrl, userId);
-    }
-
-    // Upload l├¬n Cloudinary (kh├┤ng l╞░u v├áo bß║úng assets cß╗ºa user)
-    const asset = await this.assetsService.uploadSystemImage(file, userId);
-
-    // Cập nhật URL vào template
-    return this.prisma.card.update({
-      where: { id: cardId },
-      data: { thumbnailUrl: asset.url },
+    const previous = await this.prisma.card.findUnique({
+      where: { id, userId },
+      select: { thumbnailUrl: true },
     });
+    if (!previous) throw new NotFoundException('Không tìm thấy thiệp');
+
+    const asset = await this.assetsService.uploadSystemImage(file, userId);
+    const updated = await this.prisma.card.update({
+      where: { id, userId },
+      data: { thumbnailUrl: asset.url },
+      select: { id: true, thumbnailUrl: true },
+    });
+    if (previous.thumbnailUrl && previous.thumbnailUrl !== asset.url) {
+      await this.assetsService.deleteAssetByUrlSafe(
+        previous.thumbnailUrl,
+        userId,
+      );
+    }
+    return updated;
   }
 
   // ==========================================
@@ -864,7 +1012,7 @@ export class CardsService {
     const skip = (page - 1) * limit;
 
     const where: any = {
-      user: { role: { not: 'admin' } }
+      user: { role: { not: 'admin' } },
     };
     if (search) {
       where.AND = [
@@ -872,9 +1020,9 @@ export class CardsService {
           OR: [
             { title: { contains: search, mode: 'insensitive' } },
             { user: { email: { contains: search, mode: 'insensitive' } } },
-            { user: { fullName: { contains: search, mode: 'insensitive' } } }
-          ]
-        }
+            { user: { fullName: { contains: search, mode: 'insensitive' } } },
+          ],
+        },
       ];
     }
     if (status && status !== 'all') {
@@ -887,7 +1035,14 @@ export class CardsService {
         skip: Number(skip),
         take: Number(limit),
         orderBy: { createdAt: 'desc' },
-        include: {
+        select: {
+          id: true,
+          title: true,
+          slug: true,
+          status: true,
+          isPublic: true,
+          viewCount: true,
+          createdAt: true,
           user: { select: { email: true, fullName: true } },
         },
       }),
@@ -895,16 +1050,7 @@ export class CardsService {
     ]);
 
     return {
-      data: items.map((c: any) => ({
-        id: c.id,
-        title: c.title,
-        slug: c.slug,
-        status: c.status,
-        isPublic: c.isPublic,
-        viewCount: c.viewCount,
-        createdAt: c.createdAt,
-        user: c.user,
-      })),
+      data: items,
       pagination: {
         total,
         page: Number(page),
@@ -920,7 +1066,7 @@ export class CardsService {
 
     return this.prisma.card.update({
       where: { id },
-      data: { isPublic: (isPublic === true || String(isPublic) === 'true') },
+      data: { isPublic: isPublic === true || String(isPublic) === 'true' },
     });
   }
 

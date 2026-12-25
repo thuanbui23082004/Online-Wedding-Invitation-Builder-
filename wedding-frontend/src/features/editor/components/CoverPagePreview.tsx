@@ -1,5 +1,5 @@
 import { useEditorStore } from '../store/editorStore';
-import { useMemo, useEffect, useState } from 'react';
+import { useMemo, useEffect, useState, useRef } from 'react';
 
 import type { CoverPageProps } from '../types/editor.types';
 
@@ -10,11 +10,13 @@ export function CoverPagePreview({ onOpen, customProps }: { onOpen?: () => void,
   const [particles, setParticles] = useState<{ id: number; x: number; y: number; size: number; duration: number; delay: number }[]>([]);
   const [isOpening, setIsOpening] = useState(false);
 
+  const openTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(openTimer.current), []);
   const handleOpen = () => {
     if (isOpening) return;
     setIsOpening(true);
     // Call the original onOpen after animation finishes
-    setTimeout(() => {
+    openTimer.current = window.setTimeout(() => {
       onOpen?.();
     }, 1800);
   };

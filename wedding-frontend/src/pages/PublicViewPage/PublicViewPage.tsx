@@ -1,7 +1,10 @@
+import { isAxiosError } from 'axios';
+import { CanvasImageBackground } from '../../features/editor/components/CanvasImageBackground';
 import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { useParams, useNavigate } from 'react-router-dom';
-import { cardsApi } from '../../api/cardsApi';
+import { newId } from '../../lib/uuid';
+import { cardsApi, type GuestResponse } from '../../api/cardsApi';
 import { templatesApi } from '../../api/templatesApi';
 import { assetsApi } from '../../api/assetsApi';
 import type { CanvasElement, BackgroundProperties, AnimationProperties, CoverPageProps } from '../../features/editor/types/editor.types';
@@ -10,6 +13,7 @@ import { RedEnvelope } from '../../features/editor/components/Widgets/RedEnvelop
 import { X, Music, VolumeX } from 'lucide-react';
 import { CalendarEditorElement } from '../../features/editor/components/Widgets/CalendarEditorElement';
 import { ThreeDSlider, FlatSlider, GridCollage, MixedCollage } from '../../features/editor/components/ImageEditorElement';
+import { DEFAULT_COVER_PAGE_PROPS, decodeCanvasBlock, type StoredCanvasBlock } from '../../features/editor/store/editorStore';
 import { CoverPagePreview } from '../../features/editor/components/CoverPagePreview';
 
 // ─── Loop animation CSS classes (same as editor) ─────────
@@ -457,39 +461,49 @@ function PublicFormElement({ element, cardId }: { element: CanvasElement; cardId
   const [submitted, setSubmitted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
+  const [attendance, setAttendance] = useState<'yes' | 'no' | null>(null);
+  const [error, setError] = useState('');
+  const lastAttempt = useRef<{ fingerprint: string; id: string } | null>(null);
   const fp = element.formProps;
   if (!fp) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
+    if (submitting) return;
+    if (!cardId) return setError('Đây là bản xem trước. Lời chúc sẽ không được gửi.');
+    if (!name.trim() || !message.trim()) return setError('Vui lòng nhập họ tên và lời chúc.');
+
+    const entries: GuestResponse['entries'] = [];
+    if (fp.showAttendance) {
+      if (!fp.showGuestType) {
+        if (!attendance) return setError('Vui lòng chọn phản hồi tham dự.');
+        entries.push({ side: 'none', attending: attendance });
+      } else {
+        if (!isGroomGuest && !isBrideGuest) return setError('Vui lòng chọn nhà trai hoặc nhà gái.');
+        if (isGroomGuest && groomAttending) entries.push({ side: 'groom', attending: groomAttending });
+        if (isBrideGuest && brideAttending) entries.push({ side: 'bride', attending: brideAttending });
+        if (entries.length !== Number(isGroomGuest) + Number(isBrideGuest)) {
+          return setError('Vui lòng xác nhận tham dự cho từng bên đã chọn.');
+        }
+      }
+    }
+    const side: GuestResponse['side'] = isGroomGuest && isBrideGuest ? 'both'
+      : isGroomGuest ? 'groom' : isBrideGuest ? 'bride' : 'none';
+    const body = { guestName: name.trim(), message: message.trim(), side, entries };
+    const fingerprint = JSON.stringify(body);
+    if (lastAttempt.current?.fingerprint !== fingerprint) {
+      lastAttempt.current = { fingerprint, id: newId() };
+    }
+    setError('');
     setSubmitting(true);
     try {
-      if (fp.showAttendance) {
-        if (isGroomGuest && groomAttending) {
-          await cardsApi.submitRsvp(cardId, { guestName: name, attending: groomAttending, side: 'groom', note: message });
-        }
-        if (isBrideGuest && brideAttending) {
-          await cardsApi.submitRsvp(cardId, { guestName: name, attending: brideAttending, side: 'bride', note: message });
-        }
-        if (!isGroomGuest && !isBrideGuest) {
-          // fallback if no side selected but attendance enabled (shouldn't happen with new UI logic usually, but just in case)
-          await cardsApi.submitRsvp(cardId, { guestName: name, attending: 'yes', side: 'none', note: message });
-        }
-      }
-
-      let wishSide = 'none';
-      if (isGroomGuest && isBrideGuest) wishSide = 'both';
-      else if (isGroomGuest) wishSide = 'groom';
-      else if (isBrideGuest) wishSide = 'bride';
-
-      if (message.trim()) {
-        await cardsApi.submitWish(cardId, { displayName: name, message: message, side: wishSide });
-      } else if (!fp.showAttendance) {
-        await cardsApi.submitWish(cardId, { displayName: name, message: 'Đã xem thiệp', side: wishSide });
-      }
+      await cardsApi.submitGuestResponse(cardId, { ...body, submissionId: lastAttempt.current.id });
       setSubmitted(true);
-    } catch { setSubmitting(false); }
+    } catch {
+      setError('Chưa xác nhận được lời chúc. Vui lòng thử gửi lại.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   if (submitted) {
@@ -506,7 +520,7 @@ function PublicFormElement({ element, cardId }: { element: CanvasElement; cardId
       <h2 style={{ fontSize: `${fp.fontSize + 8}px`, fontWeight: 'bold', marginBottom: '16px', textAlign: 'center' }}>
         Gửi lời chúc đến cô dâu và chú rể
       </h2>
-      <div style={{ flex: 1, backgroundColor: fp.backgroundColor, padding: `${fp.padding.top}px ${fp.padding.right}px ${fp.padding.bottom}px ${fp.padding.left}px`, border: `${fp.border.width}px ${fp.border.style} ${fp.border.color}`, borderRadius: fp.border.radius, boxShadow: `${fp.shadow.x}px ${fp.shadow.y}px ${fp.shadow.blur}px ${fp.shadow.spread}px ${fp.shadow.color}`, display: 'flex', flexDirection: 'column', gap: '20px', alignItems: 'stretch' }}>
+      <fieldset disabled={submitting} style={{ minWidth: 0, flex: 1, backgroundColor: fp.backgroundColor, padding: `${fp.padding.top}px ${fp.padding.right}px ${fp.padding.bottom}px ${fp.padding.left}px`, border: `${fp.border.width}px ${fp.border.style} ${fp.border.color}`, borderRadius: fp.border.radius, boxShadow: `${fp.shadow.x}px ${fp.shadow.y}px ${fp.shadow.blur}px ${fp.shadow.spread}px ${fp.shadow.color}`, display: 'flex', flexDirection: 'column', gap: '20px', alignItems: 'stretch' }}>
 
         <div className="flex flex-col gap-1.5">
           <input required value={name} onChange={e => setName(e.target.value)} placeholder="Họ tên của bạn *" className="w-full px-4 py-3 rounded-xl bg-transparent outline-none transition-all duration-200 focus:shadow-[0_0_0_1px_currentColor] focus:ring-0" style={{ border: `1px solid ${fp.inputBorderColor}`, fontFamily: fp.fontFamily, color: fp.textColor, fontSize: `${fp.fontSize}px` }} />
@@ -562,18 +576,22 @@ function PublicFormElement({ element, cardId }: { element: CanvasElement; cardId
           </div>
         )}
 
+        {!fp.showGuestType && fp.showAttendance && (
+          <div className="flex gap-4">
+            <label><input type="radio" name="attendance" checked={attendance === 'yes'} onChange={() => setAttendance('yes')} required /> Sẽ tham dự</label>
+            <label><input type="radio" name="attendance" checked={attendance === 'no'} onChange={() => setAttendance('no')} required /> Không thể đến</label>
+          </div>
+        )}
         <div className="flex flex-col gap-1.5">
           <textarea value={message} onChange={e => setMessage(e.target.value)} placeholder="Lời chúc của bạn *" rows={3} className="w-full px-4 py-3 rounded-xl bg-transparent outline-none transition-all duration-200 focus:shadow-[0_0_0_1px_currentColor] focus:ring-0" style={{ border: `1px solid ${fp.inputBorderColor}`, fontFamily: fp.fontFamily, color: fp.textColor, fontSize: `${fp.fontSize}px`, resize: 'none' }} required />
         </div>
-
-
-
+        {error && <span role="alert" className="font-bold">{error}</span>}
         <div className="flex justify-center mt-2 pb-2">
           <button type="submit" disabled={submitting} className={`w-full py-3.5 px-6 rounded-xl border-none font-bold tracking-wider uppercase transition-all duration-200 active:scale-[0.98] ${submitting ? 'cursor-not-allowed opacity-80' : 'cursor-pointer hover:opacity-90 shadow-lg hover:shadow-xl'}`} style={{ backgroundColor: fp.buttonBgColor, color: fp.buttonTextColor, fontFamily: fp.fontFamily, fontSize: `${fp.fontSize}px`, boxShadow: `0 4px 14px 0 ${fp.buttonBgColor}40` }}>
             {submitting ? 'ĐANG GỬI...' : 'GỬI LỜI CHÚC'}
           </button>
         </div>
-      </div>
+      </fieldset>
     </form>
   );
 }
@@ -593,7 +611,7 @@ function PublicButtonElement({ element }: { element: CanvasElement }) {
 }
 
 // ─── Single Element with Scroll Animation ────────────────
-function PublicElement({ element, scrollingDown, cardId, showCover }: { element: CanvasElement; scrollingDown: boolean; cardId: string; showCover: boolean }) {
+const PublicElement = React.memo(function PublicElement({ element, cardId, showCover }: { element: CanvasElement; cardId: string; showCover: boolean }) {
   const ap = element.animationProps;
   const observerRef = useRef<HTMLDivElement>(null);
   const animRef = useRef<HTMLDivElement>(null);
@@ -602,7 +620,7 @@ function PublicElement({ element, scrollingDown, cardId, showCover }: { element:
 
   const loopClass = useMemo(() => ap ? getLoopClass(ap) : '', [ap]);
 
-  // Entry animation – fires ONLY when scrolling down, only once
+  // Animate once, regardless of how the guest reached this section.
   useEffect(() => {
     const target = observerRef.current;
     const el = animRef.current;
@@ -611,15 +629,14 @@ function PublicElement({ element, scrollingDown, cardId, showCover }: { element:
     const observer = new IntersectionObserver(
       (entries) => {
         entries.forEach(entry => {
-          if (entry.isIntersecting && !triggeredRef.current && scrollingDown) {
+          if (entry.isIntersecting && !triggeredRef.current) {
+            observer.disconnect();
             triggeredRef.current = true;
             setHasTriggered(true);
             el.style.opacity = ''; // Loại bỏ delay hiển thị
             el.style.animationDuration = `${ap.entryDuration || 1.0}s`;
             el.style.animationDelay = `${ap.entryDelay || 0}s`;
             el.style.animationTimingFunction = ap.entryEasing || 'ease';
-            el.classList.remove('animate__animated', `animate__${ap.entryEffect}`);
-            void el.offsetHeight;
             el.classList.add('animate__animated', `animate__${ap.entryEffect}`);
           }
         });
@@ -628,7 +645,7 @@ function PublicElement({ element, scrollingDown, cardId, showCover }: { element:
     );
     observer.observe(target);
     return () => observer.disconnect();
-  }, [ap, scrollingDown, showCover]);
+  }, [ap, showCover]);
 
   return (
     <div ref={observerRef} style={{ position: 'absolute', left: element.x, top: element.y, width: element.width, height: element.height, zIndex: element.zIndex }}>
@@ -648,21 +665,7 @@ function PublicElement({ element, scrollingDown, cardId, showCover }: { element:
       </div>
     </div>
   );
-}
-
-interface PublicCardBlock {
-  id: string;
-  blockType: string;
-  posX?: number;
-  posY?: number;
-  width?: number;
-  height?: number;
-  zIndex?: number;
-  rotation?: number;
-  isLocked?: boolean;
-  content?: Record<string, unknown>;
-  style?: string | AnimationProperties;
-}
+});
 
 interface PublicCardData {
   id?: string;
@@ -673,9 +676,11 @@ interface PublicCardData {
   thumbnailUrl?: string;
   canvasWidth?: number;
   canvasHeight?: number;
-  blocks?: PublicCardBlock[];
+  blocks?: StoredCanvasBlock[];
   background?: BackgroundProperties & {
     canvasHeight?: number;
+    autoScroll?: boolean;
+    autoScrollSpeed?: number;
     music?: {
       src?: string;
       loop?: boolean;
@@ -742,40 +747,71 @@ function LoadingPage() {
 }
 
 // ─── MAIN PUBLIC VIEW PAGE ────────────────────────────────
+function mapPublicBlocks(blocks: StoredCanvasBlock[]) {
+  return blocks.filter(b => b.isVisible !== false).map(decodeCanvasBlock)
+    .sort((a, b) => a.zIndex - b.zIndex);
+}
+
 export function PublicViewPage({ isTemplate = false }: { isTemplate?: boolean }) {
   const { slug } = useParams<{ slug: string }>();
+  return <PublicInvitation key={String(isTemplate) + slug} slug={slug} isTemplate={isTemplate} />;
+}
+
+function PublicInvitation({ slug, isTemplate }: { slug?: string; isTemplate: boolean }) {
   const [card, setCard] = useState<PublicCardData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [needsPassword, setNeedsPassword] = useState(false);
+  const [opening, setOpening] = useState(false);
+  const [openError, setOpenError] = useState('');
   const [notFound, setNotFound] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [musicBlocked, setMusicBlocked] = useState(false);
-  const [scrollingDown, setScrollingDown] = useState(true);
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const lastScrollY = useRef(0);
   const userInteracted = useRef(false);
   const [showCover, setShowCover] = useState(true);
   const [scale, setScale] = useState(1);
 
-  // Lock body scroll when cover is visible
+  const [coverClosed, setCoverClosed] = useState(false);
   useEffect(() => {
-    if (showCover) {
-      document.body.style.overflow = 'hidden';
-    } else {
-      document.body.style.overflow = 'auto';
+    if (!showCover || !card) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => { document.body.style.overflow = previous; };
+  }, [showCover, card]);
+
+  const openCard = useCallback(async (password?: string) => {
+    if (!slug) return;
+    setOpening(true);
+    setOpenError('');
+    try {
+      const data = await cardsApi.getPublicCard(slug, password);
+      setCard(data);
+      setShowCover(data.settings?.coverPage?.enabled !== false);
+      setNeedsPassword(false);
+    } catch (error) {
+      if (isAxiosError(error) && error.response?.data?.code === 'CARD_PASSWORD_REQUIRED') {
+        setNeedsPassword(true);
+        if (password) setOpenError('Mật khẩu chưa đúng. Vui lòng thử lại.');
+      } else if (password && isAxiosError(error) && (!error.response || error.response.status >= 500)) {
+        setOpenError('Không kết nối được máy chủ. Vui lòng thử lại.');
+      } else {
+        setNeedsPassword(false);
+        setNotFound(true);
+      }
+    } finally {
+      setOpening(false);
+      setLoading(false);
     }
-    return () => {
-      document.body.style.overflow = 'auto';
-    };
-  }, [showCover]);
+  }, [slug]);
 
   // Fetch card data (public endpoint, no auth needed)
   useEffect(() => {
-    if (!slug) return;
+    if (!slug) { setLoading(false); return; }
     
     if (isTemplate) {
       templatesApi.getTemplateById(slug)
         .then(data => {
-          const blocks = (data.blocks || []) as PublicCardBlock[];
+          const blocks = (data.blocks || []) as StoredCanvasBlock[];
           const calculatedHeight = Math.max(900, ...blocks.map((b) => (b.posY || 0) + (b.height || 100))) + 150;
           
           // Map template data to match card structure
@@ -786,6 +822,8 @@ export function PublicViewPage({ isTemplate = false }: { isTemplate?: boolean })
               canvasWidth: data.canvasWidth,
               canvasHeight: data.background?.canvasHeight || data.canvasHeight || calculatedHeight,
               music: data.background?.music || null,
+              autoScroll: data.background?.autoScroll,
+              autoScrollSpeed: data.background?.autoScrollSpeed,
               coverPage: data.background?.coverPage,
             },
           });
@@ -799,17 +837,9 @@ export function PublicViewPage({ isTemplate = false }: { isTemplate?: boolean })
           setLoading(false);
         });
     } else {
-      cardsApi.getPublicCard(slug)
-        .then(data => { 
-          setCard(data); 
-          if (data.settings?.coverPage?.enabled === false) {
-            setShowCover(false);
-          }
-          setLoading(false); 
-        })
-        .catch(() => { setNotFound(true); setLoading(false); });
+      void openCard();
     }
-  }, [slug, isTemplate]);
+  }, [slug, isTemplate, openCard]);
 
   // Fetch and inject public fonts
   useEffect(() => {
@@ -836,17 +866,6 @@ export function PublicViewPage({ isTemplate = false }: { isTemplate?: boolean })
       });
       styleEl.innerHTML = css;
     }).catch(err => console.error("Failed to load public fonts", err));
-  }, []);
-
-  // Track scroll direction
-  useEffect(() => {
-    const handleScroll = () => {
-      const y = window.scrollY;
-      setScrollingDown(y >= lastScrollY.current);
-      lastScrollY.current = y;
-    };
-    window.addEventListener('scroll', handleScroll, { passive: true });
-    return () => window.removeEventListener('scroll', handleScroll);
   }, []);
 
   // Music init
@@ -922,71 +941,58 @@ export function PublicViewPage({ isTemplate = false }: { isTemplate?: boolean })
     if (cover) setProp('og:image', cover);
   }, [card]);
 
-  // Auto-scroll logic (Super Smooth Implementation)
   useEffect(() => {
-    const shouldAutoScroll = card?.settings?.autoScroll ?? isTemplate; // Default true for templates
-    if (!card || !shouldAutoScroll || showCover) return;
+    if (!card || !(card.settings?.autoScroll ?? isTemplate) || showCover) return;
+    const speed = (card.settings?.autoScrollSpeed ?? 50) * 1.2;
+    if (speed <= 0) return;
+    let frame = 0;
+    let timer = 0;
+    let previous = 0;
+    let position = 0;
+    let finished = false;
 
-    let animationFrameId: number;
-    let lastTime = performance.now();
-    let exactScrollTop = window.scrollY;
-    let isHovered = false;
-
-    const autoScrollSpeed = card.settings?.autoScrollSpeed || 50;
-    const pixelsPerSecond = (autoScrollSpeed / 100) * 120;
-
-    const stopScroll = () => { isHovered = true; };
-    const resumeScroll = () => {
-      setTimeout(() => {
-        isHovered = false;
-        lastTime = performance.now();
-        exactScrollTop = window.scrollY;
-      }, 3000);
+    const step = (time: number) => {
+      position += speed * Math.min(0.1, (time - previous) / 1000);
+      previous = time;
+      window.scrollTo(0, position);
+      finished = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 1;
+      if (!finished) frame = requestAnimationFrame(step);
+    };
+    const pause = () => {
+      window.clearTimeout(timer);
+      cancelAnimationFrame(frame);
+    };
+    const start = () => {
+      if (finished || document.hidden || document.activeElement?.matches('input, textarea, select, [contenteditable=true]')) return;
+      position = window.scrollY;
+      previous = performance.now();
+      frame = requestAnimationFrame(step);
+    };
+    const resume = () => {
+      pause();
+      if (!finished) timer = window.setTimeout(start, 3000);
     };
 
-    window.addEventListener('touchstart', stopScroll, { passive: true });
-    window.addEventListener('touchend', resumeScroll, { passive: true });
-    window.addEventListener('mousedown', stopScroll);
-    window.addEventListener('mouseup', resumeScroll);
-    window.addEventListener('wheel', () => {
-      stopScroll();
-      resumeScroll();
-    }, { passive: true });
-
-    const scrollStep = (currentTime: number) => {
-      if (!isHovered) {
-        let deltaTime = (currentTime - lastTime) / 1000;
-        if (deltaTime > 0.1) deltaTime = 0.016;
-        lastTime = currentTime;
-
-        exactScrollTop += pixelsPerSecond * deltaTime;
-        window.scrollTo(0, exactScrollTop);
-      } else {
-        lastTime = currentTime;
-        exactScrollTop = window.scrollY;
-      }
-
-      // Stop if reached bottom
-      if (window.scrollY + window.innerHeight < document.documentElement.scrollHeight - 1) {
-        animationFrameId = requestAnimationFrame(scrollStep);
-      }
-    };
-
-    const timeoutId = setTimeout(() => {
-      lastTime = performance.now();
-      exactScrollTop = window.scrollY;
-      animationFrameId = requestAnimationFrame(scrollStep);
-    }, 1500);
-
+    timer = window.setTimeout(start, 1500);
+    window.addEventListener('pointerdown', pause);
+    window.addEventListener('pointerup', resume);
+    window.addEventListener('pointercancel', resume);
+    window.addEventListener('wheel', resume, { passive: true });
+    window.addEventListener('focusin', resume);
+    window.addEventListener('focusout', resume);
+    document.addEventListener('visibilitychange', resume);
     return () => {
-      clearTimeout(timeoutId);
-      cancelAnimationFrame(animationFrameId);
-      window.removeEventListener('touchstart', stopScroll);
-      window.removeEventListener('touchend', resumeScroll);
-      window.removeEventListener('mousedown', stopScroll);
-      window.removeEventListener('mouseup', resumeScroll);
+      pause();
+      window.removeEventListener('pointerdown', pause);
+      window.removeEventListener('pointerup', resume);
+      window.removeEventListener('pointercancel', resume);
+      window.removeEventListener('wheel', resume);
+      window.removeEventListener('focusin', resume);
+      window.removeEventListener('focusout', resume);
+      document.removeEventListener('visibilitychange', resume);
     };
   }, [card, showCover, isTemplate]);
+
   const canvasWidth: number = card?.settings?.canvasWidth || card?.canvasWidth || 500;
 
   useEffect(() => {
@@ -1003,68 +1009,39 @@ export function PublicViewPage({ isTemplate = false }: { isTemplate?: boolean })
     return () => window.removeEventListener('resize', handleResize);
   }, [canvasWidth]);
 
+  const elements = useMemo(() => mapPublicBlocks(card?.blocks ?? []), [card?.blocks]);
   if (loading) return <LoadingPage />;
+  if (needsPassword) {
+    return (
+      <main className="min-h-screen bg-rose-50 flex items-center justify-center p-6">
+        <form className="bg-white rounded-2xl shadow-sm w-full max-w-sm p-7 flex flex-col gap-4" onSubmit={event => {
+          event.preventDefault();
+          const password = new FormData(event.currentTarget).get('password');
+          if (!opening && typeof password === 'string') void openCard(password);
+        }}>
+          <h1 className="text-2xl text-rose-900 font-semibold">Mở thiệp mời</h1>
+          <label htmlFor="invitation-password">Nhập mật khẩu do cô dâu và chú rể gửi cho bạn.</label>
+          <input id="invitation-password" name="password" type="password" autoComplete="current-password"
+            required maxLength={100} disabled={opening} className="border rounded-lg py-2 px-3" />
+          {openError && <p role="alert" className="text-rose-700">{openError}</p>}
+          <button type="submit" disabled={opening} className="rounded-lg bg-rose-800 text-white py-3">
+            {opening ? 'Đang mở…' : 'Mở thiệp'}
+          </button>
+        </form>
+      </main>
+    );
+  }
   if (notFound || !card) return <NotFoundPage />;
 
   // Parse background
   const bg: BackgroundProperties = card.background || { type: 'solid', color: '#ffffff', gradientFrom: '#fff', gradientTo: '#fff', gradientAngle: 90, imageSrc: '', imageOpacity: 1 };
 
-  // Map blocks → CanvasElement format
-  // Note: backend saves some blockTypes differently than editor types
-  const blockTypeToElementType = (bt: string): CanvasElement['type'] => {
-    switch (bt) {
-      case 'text': return 'text';
-      case 'image': return 'image';
-      case 'shape': return 'shape';
-      case 'countdown': return 'countdown';
-      case 'map': return 'map';
-      case 'qr_code': return 'qr_code';
-      case 'calendar': return 'calendar';
-      case 'album': case 'gallery': return 'album';
-      case 'form': case 'rsvp_form': return 'form';
-      case 'button_contact': case 'button': return 'button_contact';
-      default: return 'text';
-    }
-  };
-
-  const elements: CanvasElement[] = (card.blocks || []).map((b: PublicCardBlock) => {
-    const elType = blockTypeToElementType(b.blockType);
-    let ap = b.style;
-    if (typeof ap === 'string') {
-      try { ap = JSON.parse(ap); } catch { /* ignore */ }
-    }
-    const base = {
-      id: b.id || Math.random().toString(),
-      type: elType,
-      x: b.posX ?? 0,
-      y: b.posY ?? 0,
-      width: b.width ?? 100,
-      height: b.height ?? 100,
-      zIndex: b.zIndex ?? 0,
-      rotation: b.rotation || 0,
-      isLocked: Boolean(b.isLocked),
-      animationProps: (typeof ap === 'object' && ap !== null && Object.keys(ap).length > 0) ? (ap as AnimationProperties) : undefined,
-    };
-    switch (elType) {
-      case 'text': return { ...base, textProps: b.content as unknown as CanvasElement['textProps'] };
-      case 'image': return { ...base, imageProps: b.content as unknown as CanvasElement['imageProps'] };
-      case 'shape': return { ...base, shapeProps: b.content as unknown as CanvasElement['shapeProps'] };
-      case 'countdown': return { ...base, countdownProps: b.content as unknown as CanvasElement['countdownProps'] };
-      case 'map': return { ...base, mapProps: b.content as unknown as CanvasElement['mapProps'] };
-      case 'qr_code': return { ...base, qrGiftBoxProps: b.content as unknown as CanvasElement['qrGiftBoxProps'] };
-      case 'calendar': return { ...base, calendarProps: b.content as unknown as CanvasElement['calendarProps'] };
-      case 'album': return { ...base, albumProps: b.content as unknown as CanvasElement['albumProps'] };
-      case 'form': return { ...base, formProps: b.content as unknown as CanvasElement['formProps'] };
-      case 'button_contact': return { ...base, buttonContactProps: b.content as unknown as CanvasElement['buttonContactProps'] };
-      default: return base as CanvasElement;
-    }
-  });
-  const canvasHeight: number = card.settings?.canvasHeight || 900;
+  const canvasHeight: number = card.settings?.canvasHeight || card.background?.canvasHeight || Math.max(900, ...elements.map(el => el.y + el.height));
 
   const bgStyle: React.CSSProperties = {
-    ...(bg.type === 'solid' && { backgroundColor: bg.color }),
+    ...((!bg.type || bg.type === 'solid' || String(bg.type) === 'color') && { backgroundColor: bg.color || Reflect.get(bg, 'value') }),
     ...(bg.type === 'gradient' && { backgroundImage: `linear-gradient(${bg.gradientAngle}deg, ${bg.gradientFrom}, ${bg.gradientTo})` }),
-    ...(bg.type === 'image' && { backgroundImage: `url(${bg.imageSrc})`, backgroundSize: 'cover', backgroundPosition: 'center' }),
+    ...(bg.type === 'image' && { backgroundColor: '#fff' }),
   };
 
   return (
@@ -1086,16 +1063,17 @@ export function PublicViewPage({ isTemplate = false }: { isTemplate?: boolean })
         {/* Canvas container */}
         <div style={{ width: canvasWidth * scale, height: canvasHeight * scale, position: 'relative', overflow: 'hidden' }}>
           <div style={{ width: canvasWidth, height: canvasHeight, position: 'relative', transform: `scale(${scale})`, transformOrigin: 'top left', ...bgStyle }}>
-            {[...elements]
-              .sort((a, b) => a.zIndex - b.zIndex)
-              .map(el => (
-                <PublicElement key={el.id} element={el} scrollingDown={scrollingDown} cardId={card.id || ''} showCover={showCover} />
+            <CanvasImageBackground background={bg} />
+            {elements.map(el => (
+                <PublicElement key={el.id} element={el} cardId={isTemplate ? '' : card.id || ''} showCover={showCover} />
               ))}
           </div>
         </div>
 
-        {/* Cover Page Overlay - Fixed to Viewport */}
-        <div
+        {!coverClosed && card.settings?.coverPage?.enabled !== false && <div
+          onTransitionEnd={event => {
+            if (!showCover && event.target === event.currentTarget) setCoverClosed(true);
+          }}
           style={{
             position: 'fixed',
             top: 0,
@@ -1110,8 +1088,8 @@ export function PublicViewPage({ isTemplate = false }: { isTemplate?: boolean })
             pointerEvents: showCover ? 'auto' : 'none',
           }}
         >
-          <CoverPagePreview onOpen={() => setShowCover(false)} customProps={card?.settings?.coverPage as CoverPageProps | undefined} />
-        </div>
+          <CoverPagePreview onOpen={() => setShowCover(false)} customProps={{ ...DEFAULT_COVER_PAGE_PROPS, ...card.settings?.coverPage }} />
+        </div>}
 
 
       </div>

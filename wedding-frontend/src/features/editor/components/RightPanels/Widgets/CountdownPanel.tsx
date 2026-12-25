@@ -9,7 +9,7 @@ export interface CountdownPanelProps {
 }
 
 export function CountdownPanel({ element }: CountdownPanelProps) {
-  const { updateCountdownProps } = useEditorStore();
+  const { updateCountdownProps } = useEditorStore.getState();
 
   const [showTextColorPicker, setShowTextColorPicker] = useState(false);
   const [showFrameColorPicker, setShowFrameColorPicker] = useState(false);

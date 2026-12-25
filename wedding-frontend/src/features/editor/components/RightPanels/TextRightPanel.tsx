@@ -41,7 +41,7 @@ export function TextRightPanel({ id, props, activeSection }: TextRightPanelProps
   const {
     updateTextProp,
     pushHistory,
-  } = useEditorStore();
+  } = useEditorStore.getState();
 
   /** Generic updater: set a text prop, optionally push undo history */
   const upd = <K extends keyof TextProperties>(
@@ -113,7 +113,7 @@ export function TextRightPanel({ id, props, activeSection }: TextRightPanelProps
 
         <Slider label="Chiều cao" value={props.lineHeight} min={0.8} max={3} step={0.05}
           onChange={(v) => upd('lineHeight', v, false)} onCommit={pushHistory}
-          displayVal={props.lineHeight.toFixed(2)} />
+          displayVal={Number(props.lineHeight ?? 1.5).toFixed(2)} />
       </Section>
       )}
 
@@ -126,7 +126,7 @@ export function TextRightPanel({ id, props, activeSection }: TextRightPanelProps
           onChange={(c) => upd('backgroundColor', c, false)} onCommit={pushHistory} />
         <Slider label="Độ mờ" value={props.opacity} min={0} max={1} step={0.01}
           onChange={(v) => upd('opacity', v, false)} onCommit={pushHistory}
-          displayVal={props.opacity.toFixed(2)} />
+          displayVal={Number(props.opacity ?? 1).toFixed(2)} />
            
       </Section>
       )}
@@ -180,12 +180,14 @@ export function TextRightPanel({ id, props, activeSection }: TextRightPanelProps
 
       {/* ── Nâng cao ─────────────────────────────────────── */}
       {(!activeSection || activeSection === 'advanced') && (
-        <Section title="Nâng cao" icon={<SettingsIcon />} defaultOpen={false}>
+        <Section title="Nội dung văn bản" icon={<SettingsIcon />} defaultOpen={activeSection === 'advanced'}>
         <div className="rp-field">
           <span className="rp-label">Nội dung</span>
-          <input
-            type="text"
+          <textarea
+            aria-label="Nội dung văn bản"
+            rows={4}
             className="rp-input"
+            style={{ height: 'auto', minHeight: 88, fontSize: 16, resize: 'vertical' }}
             value={props.content}
             onChange={(e) => upd('content', e.target.value, false)}
             onBlur={pushHistory}

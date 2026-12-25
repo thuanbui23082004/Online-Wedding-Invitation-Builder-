@@ -7,7 +7,7 @@ import { X, Sparkles } from 'lucide-react';
 import '../../styles/AIModals.css';
 
 export function AIRemoveBgModal() {
-  const { aiModalState, setAiModalState, elements, updateImageProp, pushHistory } = useEditorStore();
+  const { aiModalState, setAiModalState, elements, applyAIImage } = useEditorStore();
   const [isProcessing, setIsProcessing] = useState(false);
   const [resultImg, setResultImg] = useState<string | null>(null);
 
@@ -62,12 +62,14 @@ export function AIRemoveBgModal() {
     }
   };
 
-  const handleApply = () => {
-    if (resultImg) {
-      updateImageProp(element.id, 'src', resultImg);
-      pushHistory();
+  const handleApply = async () => {
+    if (!resultImg || isProcessing) return;
+    setIsProcessing(true);
+    try {
+      await applyAIImage(resultImg);
+    } finally {
+      setIsProcessing(false);
     }
-    handleClose();
   };
 
   const handleReset = () => {

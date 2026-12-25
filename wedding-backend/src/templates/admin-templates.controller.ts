@@ -1,3 +1,4 @@
+import { CanvasPatchDto, canvasPipe } from '../canvas-patch';
 import {
   Controller,
   Get,
@@ -5,6 +6,7 @@ import {
   Put,
   Delete,
   Patch,
+  ParseUUIDPipe,
   Body,
   Param,
   Query,
@@ -98,7 +100,14 @@ export class AdminTemplatesController {
     return this.service.getTemplateForEditor(id);
   }
 
-  // POST /api/admin/templates/:id/canvas — lưu toàn bộ canvas từ editor
+  @Patch(':id/canvas')
+  patchCanvas(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(canvasPipe) dto: CanvasPatchDto,
+  ) {
+    return this.service.patchCanvas(id, dto);
+  }
+
   @Post(':id/canvas')
   saveCanvas(
     @Param('id') id: string,

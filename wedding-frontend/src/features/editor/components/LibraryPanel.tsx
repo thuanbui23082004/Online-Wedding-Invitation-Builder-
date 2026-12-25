@@ -81,7 +81,7 @@ interface LibraryPanelProps {
 }
 
 export function LibraryPanel({ onClose }: LibraryPanelProps) {
-  const { addImageElement } = useEditorStore();
+  const { addImageElement } = useEditorStore.getState();
 
   const [elements, setElements] = useState<LibraryElement[]>([]);
   const [loading, setLoading] = useState(false);

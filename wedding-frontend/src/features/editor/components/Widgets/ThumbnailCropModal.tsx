@@ -1,3 +1,4 @@
+import { EditorDialog } from '../EditorDialog';
 import React, { useState, useRef, useEffect } from 'react';
 import { X, Check } from 'lucide-react';
 import { cardsApi } from '../../../../api/cardsApi';
@@ -169,7 +170,7 @@ export function ThumbnailCropModal({ isOpen, onClose, imageUrl, cardId, onCropSu
   };
 
   return (
-    <div className="fixed inset-0 z-[9999] bg-black/60 flex items-center justify-center p-4">
+    <EditorDialog label="Cắt ảnh bìa" onClose={onClose} closeOnBackdrop={false} className="fixed inset-0 z-[9999] bg-black/60 flex items-center justify-center p-4">
       <div className="bg-white rounded-2xl w-full max-w-2xl shadow-xl flex flex-col max-h-[90vh]">
         <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100">
           <h3 className="font-semibold text-lg text-gray-800">Cắt ảnh bìa</h3>
@@ -264,6 +265,6 @@ export function ThumbnailCropModal({ isOpen, onClose, imageUrl, cardId, onCropSu
           </button>
         </div>
       </div>
-    </div>
+    </EditorDialog>
   );
 }

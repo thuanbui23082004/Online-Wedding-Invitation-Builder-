@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host",
+    "test:editor": "node --test tests/editor.test.mjs",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "lint:ci": "eslint .",

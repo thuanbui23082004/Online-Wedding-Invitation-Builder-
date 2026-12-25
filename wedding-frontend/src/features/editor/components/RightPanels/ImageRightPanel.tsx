@@ -1,3 +1,4 @@
+import { NumberField } from '../NumberField';
 // ============================================================
 // IMAGE RIGHT PANEL
 // Standalone panel for editing Image element properties.
@@ -60,13 +61,13 @@ export function ImageRightPanel({ id, props, elementWidth, elementHeight, active
     updateImageProps,
     updateElementSize,
     updateElementRotation,
-    selectedElement,
     pushHistory,
     setCropElementId,
     updateElementPosition,
-    canvasWidth,
     setAiModalState,
-  } = useEditorStore();
+  } = useEditorStore.getState();
+  const canvasWidth = useEditorStore(state => state.canvasWidth);
+  const selectedElement = useEditorStore(state => state.selectedElement);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -192,25 +193,12 @@ export function ImageRightPanel({ id, props, elementWidth, elementHeight, active
     const files = e.target.files;
     if (!files || files.length === 0) return;
     
-    const newSrcs: string[] = [];
-    let processed = 0;
-    
-    Array.from(files).forEach((file) => {
-      const reader = new FileReader();
-      reader.onload = (ev) => {
-        if (ev.target?.result) {
-          newSrcs.push(ev.target.result as string);
-        }
-        processed++;
-        if (processed === files.length) {
-          const currentList = props.galleryImages || [];
-          updateImageProp(id, 'galleryImages', [...currentList, ...newSrcs]);
-          pushHistory();
-        }
-      };
-      reader.readAsDataURL(file);
+    void useEditorStore.getState().uploadImages(Array.from(files), url => {
+      const gallery = useEditorStore.getState().elements.find(el => el.id === id)?.imageProps?.galleryImages;
+      if (!gallery) return;
+      updateImageProp(id, 'galleryImages', [...gallery, url]);
+      pushHistory();
     });
-    
     e.target.value = '';
   };
 
@@ -227,14 +215,11 @@ export function ImageRightPanel({ id, props, elementWidth, elementHeight, active
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (ev) => {
-      if (ev.target?.result) {
-        upd('src', ev.target.result as string);
-        upd('alt', file.name, false);
-      }
-    };
-    reader.readAsDataURL(file);
+    void useEditorStore.getState().uploadImages([file], url => {
+      if (!useEditorStore.getState().elements.some(el => el.id === id)) return;
+      updateImageProps(id, { src: url, alt: file.name });
+      pushHistory();
+    });
     e.target.value = '';
   };
 
@@ -261,11 +246,11 @@ export function ImageRightPanel({ id, props, elementWidth, elementHeight, active
   };
 
   // ── Aspect-ratio locked resize ─────────────────────────
-  const aspectRatio = elementHeight !== 0 ? elementWidth / elementHeight : 1;
+  const aspectRatio = elementHeight > 0 && elementWidth > 0 ? elementWidth / elementHeight : 1;
 
   const handleWidthChange = (w: number) => {
     if (props.lockAspectRatio) {
-      updateElementSize(id, w, Math.round(w / aspectRatio));
+      updateElementSize(id, w, Math.max(1, Math.round(w / aspectRatio)));
     } else {
       updateElementSize(id, w, elementHeight);
     }
@@ -273,7 +258,7 @@ export function ImageRightPanel({ id, props, elementWidth, elementHeight, active
 
   const handleHeightChange = (h: number) => {
     if (props.lockAspectRatio) {
-      updateElementSize(id, Math.round(h * aspectRatio), h);
+      updateElementSize(id, Math.max(1, Math.round(h * aspectRatio)), h);
     } else {
       updateElementSize(id, elementWidth, h);
     }
@@ -333,7 +318,7 @@ export function ImageRightPanel({ id, props, elementWidth, elementHeight, active
           min={0} max={1} step={0.01}
           onChange={(v) => upd('opacity', v, false)}
           onCommit={pushHistory}
-          displayVal={props.opacity.toFixed(2)}
+          displayVal={Number(props.opacity ?? 1).toFixed(2)}
 
         />
       </Section>
@@ -582,26 +567,24 @@ export function ImageRightPanel({ id, props, elementWidth, elementHeight, active
       {(!activeSection || activeSection === 'image-transform') && (
       <Section title="Biến đổi" icon={<RotateIcon />} defaultOpen>
 
+        {selectedElement?.isLocked && <button className="text-sm rounded-lg p-2 mb-2 bg-rose-50 text-rose-800"
+          onClick={() => useEditorStore.getState().togglePositionLock(id)}>Mở khóa vị trí để biến đổi</button>}
+        <fieldset disabled={selectedElement?.isLocked} className="min-w-0 disabled:opacity-50">
+        <label className="flex gap-2 items-center mb-3 text-sm">
+          <input type="checkbox" checked={!!props.lockAspectRatio} disabled={selectedElement?.isLocked}
+            onChange={event => upd('lockAspectRatio', event.currentTarget.checked)} />
+          Giữ tỉ lệ ảnh
+        </label>
         <div className="rp-grid-2">
           <div className="rp-grid-input-wrap">
             <span className="rp-grid-input-label">W</span>
-            <input
-              type="number" className="rp-grid-input"
-              value={Math.round(elementWidth)}
-              min={10} max={2000}
-              onChange={(e) => handleWidthChange(Number(e.target.value))}
-              onBlur={pushHistory}
-            />
+            <NumberField key={id} label="Chiều rộng ảnh" className="rp-grid-input" value={elementWidth}
+              min={1} disabled={selectedElement?.isLocked} onCommit={value => { handleWidthChange(value); pushHistory(); }} />
           </div>
           <div className="rp-grid-input-wrap">
             <span className="rp-grid-input-label">H</span>
-            <input
-              type="number" className="rp-grid-input"
-              value={Math.round(elementHeight)}
-              min={10} max={2000}
-              onChange={(e) => handleHeightChange(Number(e.target.value))}
-              onBlur={pushHistory}
-            />
+            <NumberField key={id} label="Chiều cao ảnh" className="rp-grid-input" value={elementHeight}
+              min={1} disabled={selectedElement?.isLocked} onCommit={value => { handleHeightChange(value); pushHistory(); }} />
           </div>
         </div>
         <Slider
@@ -612,6 +595,7 @@ export function ImageRightPanel({ id, props, elementWidth, elementHeight, active
           onCommit={pushHistory}
           displayVal={`${Math.round(rotation)}°`}
         />
+        </fieldset>
       </Section>
       )}
 

@@ -352,7 +352,7 @@
 .rp-color-hex {
   font-size: 13px;
   color: var(--ed-text-secondary);
-  font-family: 'SF Mono', 'Fira Code', monospace;
+  font-variant-numeric: tabular-nums;
   letter-spacing: 0.5px;
 }
 
